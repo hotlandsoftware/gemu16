@@ -1,0 +1,3 @@
+// The program icon (resource 1, which every GEMU window class loads):
+// GEMU's, in the 16 colours Windows 3.1 takes.
+1 ICON "gemu.ico"

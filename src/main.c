@@ -1,0 +1,171 @@
+#include "gemu/gemu.h"
+#include "gemu/args.h"
+#include "gemu/console.h"
+#include "gemu/util.h"
+#include "gemu/video_win16.h"
+#include <commdlg.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+HINSTANCE gemu_win16_instance, gemu_win16_previous;
+int       gemu_win16_show;
+
+int chip8_setup(int argc, char *argv[]);
+
+typedef int (*SetupFn)(int argc, char *argv[]);
+
+typedef struct {
+    const char *name;
+    SetupFn     fn;
+    const char *desc;
+} MachineEntry;
+
+static const MachineEntry MACHINES[] = {
+    { "chip8", chip8_setup, "Generic CHIP-8 interpreter" },
+};
+
+#define N_MACHINES ((int)(sizeof MACHINES / sizeof *MACHINES))
+
+/* ── Usage / machine listing ─────────────────────────────────────────────── */
+
+static void print_machines(void) {
+    GemuDevDesc tmp[N_MACHINES];
+    for (int i = 0; i < N_MACHINES; i++) {
+        tmp[i].name = MACHINES[i].name;
+        tmp[i].desc = MACHINES[i].desc;
+    }
+    gemu_print_table("Available machines (-M <machine>)", tmp, N_MACHINES);
+}
+
+static void print_usage(void) {
+    gemu_out("GEMU v" GEMU_VERSION_STR " - Generic EMUlator\n"
+             "Usage: GEMU -M <machine> [options] [rom]\n\n");
+
+#define OPT(name, desc) gemu_out("  %-20s %s\n", name, desc)
+    gemu_out("Standard options:\n");
+    OPT("-M <machine>",      "Select emulated machine (use -M ? to list all)");
+    OPT("-rom FILE",         "Load ROM image");
+    OPT("-display <type>",   "Display backend (use -display ? to list)");
+    OPT("-scale N",          "Window scale factor");
+    OPT("-D FILE",           "Write messages to FILE");
+    OPT("-h, -help",         "Show this help");
+#undef OPT
+
+    gemu_out("\nUse '-M ?' to list all available machines.\n"
+             "Use '-M <machine> -h' for machine-specific options and examples.\n");
+}
+
+static void machine_spec_name(const char *spec, char *out, size_t out_sz) {
+    const char *comma = strchr(spec, ',');
+    size_t len = comma ? (size_t)(comma - spec) : strlen(spec);
+    if (len >= out_sz) len = out_sz - 1;
+    memcpy(out, spec, len);
+    out[len] = '\0';
+}
+
+/* ── No arguments ────────────────────────────────────────────────────────────
+ * GEMU opens its Machine Manager then.  Here, started from Program Manager
+ * or File Manager by a double click, it asks for a program: which machine
+ * goes with it is clear while there's one. */
+static bool choose_program(char *path, size_t len) {
+    OPENFILENAME ofn;
+    memset(&ofn, 0, sizeof(ofn));
+    path[0] = 0;
+    ofn.lStructSize = sizeof(ofn);
+    ofn.lpstrFilter = "CHIP-8 programs (*.ch8;*.8o)\0*.ch8;*.8o\0All files (*.*)\0*.*\0";
+    ofn.lpstrFile   = path;
+    ofn.nMaxFile    = len;
+    ofn.lpstrTitle  = "GEMU - Open a program";
+    ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    return GetOpenFileName(&ofn) != 0;
+}
+
+/* ── Entry point ─────────────────────────────────────────────────────────── */
+
+static int gemu_main(int argc, char *argv[]) {
+    if (argc == 1) {
+        static char path[260];
+        static char *args[] = { "GEMU", "-M", "chip8", "-rom", path, NULL };
+        if (!choose_program(path, sizeof(path))) return 0;
+        return gemu_main(5, args);
+    }
+
+    /* -D FILE: taken out here, so no machine sees it */
+    for (int i = 1; i < argc; i++)
+        if (strcmp(argv[i], "-D") == 0) {
+            if (i + 1 >= argc) {
+                gemu_err("gemu: -D requires an argument\n");
+                return 1;
+            }
+            if (!gemu_log_open(argv[i + 1])) {
+                gemu_err("gemu: cannot write '%s'\n", argv[i + 1]);
+                return 1;
+            }
+            memmove(&argv[i], &argv[i + 2], (size_t)(argc - i - 1) * sizeof(*argv));  /* and the NULL */
+            argc -= 2;
+            i--;
+        }
+
+    /* Scan for -M <machine> */
+    const char *machine_name = NULL;
+    for (int i = 1; i < argc - 1; i++)
+        if (strcmp(argv[i], "-M") == 0) {
+            machine_name = argv[i + 1];
+            break;
+        }
+
+    if (!machine_name) {
+        print_usage();
+        return 1;
+    }
+
+    /* -M ? lists all machines */
+    if (strcmp(machine_name, "?") == 0) {
+        print_machines();
+        return 0;
+    }
+
+    /* Dispatch via -M */
+    char base_machine[64];
+    machine_spec_name(machine_name, base_machine, sizeof(base_machine));
+    for (int i = 0; i < N_MACHINES; i++)
+        if (strcmp(base_machine, MACHINES[i].name) == 0)
+            return MACHINES[i].fn(argc, argv);
+    gemu_err("gemu: unknown machine '%s' (use -M ? to list)\n", base_machine);
+    return 1;
+}
+
+/* WinMain gets its command line in one piece, without the program's name:
+ * split it at blanks, except inside double quotes. */
+static int split_command_line(const char *s, char *buf, char *argv[], int max) {
+    int argc = 0;
+    argv[argc++] = "GEMU";
+    while (argc < max - 1) {
+        while (*s == ' ' || *s == '\t') s++;
+        if (!*s) break;
+        argv[argc++] = buf;
+        bool quoted = false;
+        for (; *s && (quoted || (*s != ' ' && *s != '\t')); s++) {
+            if (*s == '"') quoted = !quoted;
+            else *buf++ = *s;
+        }
+        *buf++ = 0;
+    }
+    argv[argc] = NULL;
+    return argc;
+}
+
+int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command_line, int show) {
+    static char *argv[GEMU_MAX_ARGS];
+    gemu_win16_instance = instance;
+    gemu_win16_previous = previous;
+    gemu_win16_show = show;
+
+    char *buf = malloc(strlen(command_line) + 2);
+    if (!buf) return 1;
+    int ret = gemu_main(split_command_line(command_line, buf, argv, GEMU_MAX_ARGS), argv);
+    gemu_console_show();
+    return ret;
+}

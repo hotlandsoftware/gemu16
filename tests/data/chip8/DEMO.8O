@@ -1,0 +1,160 @@
+# GEMU16 demo: "GEMU" across the top, a ball bouncing under it, and the
+# keypad.  W A S D move the paddle block (Octo's keys); any other keypad key
+# (1-4, Q, E, R, F, Z, X, C, V) shows its hex digit in the corner.
+
+:alias bx v3
+:alias by v4
+:alias dx v5
+:alias dy v6
+:alias px v7
+:alias py v8
+:alias k  v9
+:alias shown va
+
+:const LEFT  0
+:const RIGHT 63
+:const TOP   14
+:const FLOOR 31
+
+:macro put SPR X Y N {
+	i := SPR
+	sprite X Y N
+}
+
+:macro steer KEY REG BY {
+	k := KEY
+	if k key then REG += BY
+}
+
+: main
+	clear
+	v0 := 13
+	v1 := 2
+	put letter-g v0 v1 8
+	v0 += 10
+	put letter-e v0 v1 8
+	v0 += 10
+	put letter-m v0 v1 8
+	v0 += 10
+	put letter-u v0 v1 8
+
+	bx := 5
+	by := 20
+	dx := 1
+	dy := 1
+	px := 30
+	py := 24
+	shown := 16        # nothing
+	put ball bx by 1
+	put block px py 4
+
+	loop
+		# the block, if a key moved it
+		vb := px
+		vc := py
+		steer OCTO_KEY_A px -1
+		steer OCTO_KEY_D px 1
+		steer OCTO_KEY_W py -1
+		steer OCTO_KEY_S py 1
+		if py == 13 then py := 14
+		if py == 28 then py := 27
+		if px == 255 then px := 0
+		if px == 57 then px := 56
+		ve := 0
+		if px != vb then ve := 1
+		if py != vc then ve := 1
+		if ve == 1 begin
+			put block vb vc 4
+			put block px py 4
+		end
+
+		# the ball
+		put ball bx by 1
+		bx += dx
+		by += dy
+		if bx == LEFT  then dx := 1
+		if bx == RIGHT then dx := -1
+		if by == TOP   then dy := 1
+		if by == FLOOR then dy := -1
+		put ball bx by 1
+
+		digits
+
+		v0 := 1
+		wait
+	again
+
+: wait
+	delay := v0
+	loop
+		v0 := delay
+		if v0 != 0 then
+	again
+	return
+
+# Shows the keypad key held, lowest first (not the block's 5 7 8 9).
+: digits
+	ve := 16
+	k := 0
+	loop
+		if k key then ve := k
+		k += 1
+		if k != 16 then
+	again
+	if ve == 5 then return
+	if ve == 7 then return
+	if ve == 8 then return
+	if ve == 9 then return
+	if ve == shown then return
+	if shown != 16 then digit
+	shown := ve
+	if shown != 16 then digit
+	return
+
+: digit
+	i := hex shown
+	v0 := 59
+	v1 := 2
+	sprite v0 v1 5
+	return
+
+: letter-g
+	0b01111110
+	0b11000011
+	0b11000000
+	0b11000000
+	0b11001111
+	0b11000011
+	0b11000011
+	0b01111110
+: letter-e
+	0b11111111
+	0b11000000
+	0b11000000
+	0b11111100
+	0b11000000
+	0b11000000
+	0b11000000
+	0b11111111
+: letter-m
+	0b11000011
+	0b11100111
+	0b11111111
+	0b11011011
+	0b11000011
+	0b11000011
+	0b11000011
+	0b11000011
+: letter-u
+	0b11000011
+	0b11000011
+	0b11000011
+	0b11000011
+	0b11000011
+	0b11000011
+	0b11000011
+	0b01111110
+: ball
+	0x80
+: block
+	0xFF 0x81 0x81 0xFF

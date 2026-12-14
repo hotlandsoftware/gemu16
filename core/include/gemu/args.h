@@ -1,0 +1,63 @@
+#pragma once
+#include "display.h"
+#include <stdbool.h>
+#include <stdint.h>
+
+/*
+ * Universal argument parser shared by all machine families.
+ *
+ * Each family registers its supported devices and flags via GemuArgsDef.
+ * gemu_args_parse() handles -M, -cpu, -accel, -display, -scale, -name, -S,
+ * and -h (-D is main.c's).  GEMU's -vga, -vnc, -monitor, -drive and -nic
+ * families of options aren't ported: they're unknown options here.
+ * Family-specific flags (e.g. chip8's -hz) are returned unmodified in
+ * rem_argv[0..(*rem_argc)-1]; rem_argv must have room for argc entries.
+ */
+
+#define GEMU_MAX_ARGS 64      /* (DOS stops a command line at 126 characters) */
+
+typedef struct {
+    const char *name;
+    const char *desc;
+} GemuDevDesc;
+
+/* Print "  <name>  <desc>" rows under a heading, with the name column
+ * auto-sized. */
+void gemu_print_table(const char *heading, const GemuDevDesc *devs, int n);
+
+/* Bitmask helper: GEMU_DISP_F(GEMU_DISPLAY_WIN16) | GEMU_DISP_F(...) */
+#define GEMU_DISP_F(t) (1u << (unsigned)(t))
+
+typedef struct {
+    const char        *prog;            /* program name shown in usage */
+    const GemuDevDesc *machines;
+    int                n_machines;
+    const GemuDevDesc *cpus;            /* NULL / n_cpus=0 → -cpu not listed */
+    int                n_cpus;
+    unsigned           display_mask;    /* bitfield of supported GemuDisplayType */
+    const char        *extra_help;      /* optional family-specific usage text */
+} GemuArgsDef;
+
+/*
+ * Caller initialises GemuArgs with its own defaults before calling.
+ * gemu_args_parse only writes fields that were explicitly given on the
+ * command line.
+ */
+typedef struct {
+    const char     *rom_path;
+    const char     *machine;       /* NULL until -M given */
+    const char     *machine_opts;  /* comma tail from -M machine,opt,... */
+    const char     *cpu;           /* NULL until -cpu given */
+    const char     *accel;         /* NULL until -accel given (validated) */
+    GemuDisplayType display_type;
+    int             display_scale;
+} GemuArgs;
+
+/*
+ * Parse argc/argv.
+ * -h/-help/--help, -M ?, -cpu ?, -display ? all print and gemu_exit(0).
+ * Returns false and prints an error message on invalid input.
+ */
+bool gemu_args_parse(int argc, char **argv,
+                     const GemuArgsDef *def, GemuArgs *out,
+                     int *rem_argc, char **rem_argv);

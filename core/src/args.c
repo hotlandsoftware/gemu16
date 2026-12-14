@@ -1,0 +1,214 @@
+#include "gemu/args.h"
+#include "gemu/console.h"
+#include "gemu/gemu.h"
+#include "gemu/gemu_display.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ── Display backend table ───────────────────────────────────────────────── */
+
+typedef struct { GemuDisplayType type; const char *name; const char *desc; } DispEntry;
+
+static const DispEntry display_table[] = {
+    { GEMU_DISPLAY_WIN16, "win16", "Native Windows 3.1 window with menu bar (the default)" },
+};
+#define N_DISPLAYS (int)(sizeof(display_table) / sizeof(display_table[0]))
+
+/* ── Help / listing helpers ──────────────────────────────────────────────── */
+
+static void print_usage(const GemuArgsDef *def) {
+    gemu_out("GEMU v" GEMU_VERSION_STR " - Generic EMUlator\n"
+             "Usage: %s -M <machine> [options] [rom]\n\n"
+             "Options:\n", def->prog);
+    if (def->n_machines > 0)
+        gemu_out("  %-16s Machine type      (use -M ? to list)\n", "-M TYPE");
+    if (def->n_cpus > 0)
+        gemu_out("  %-16s CPU model         (use -cpu ? to list)\n", "-cpu TYPE");
+    gemu_out("  %-16s Execution engine  (use -accel ? to list)\n", "-accel TYPE");
+    gemu_out("  %-16s Display backend   (use -display ? to list)\n", "-display TYPE");
+    gemu_out("  %-16s   show-menubar=on|off (default on)\n", "  [,OPTION...]");
+    gemu_out("  %-16s Window scale factor\n", "-scale N");
+    gemu_out("  %-16s Draw every frame, even when running behind\n", "--no-frame-skips");
+    gemu_out("  %-16s Start paused\n", "-S");
+    gemu_out("  %-16s Name the VM: window title becomes \"GEMU (NAME)\"\n", "-name NAME");
+    gemu_out("  %-16s Write messages to FILE\n", "-D FILE");
+    gemu_out("  %-16s Show this help\n", "-h, -help");
+    if (def->extra_help && def->extra_help[0])
+        gemu_out("%s", def->extra_help);
+}
+
+void gemu_print_table(const char *heading, const GemuDevDesc *devs, int n) {
+    int maxw = 0;
+    for (int i = 0; i < n; i++) {
+        int w = (int)strlen(devs[i].name);
+        if (w > maxw) maxw = w;
+    }
+    gemu_out("%s:\n", heading);
+    for (int i = 0; i < n; i++)
+        gemu_out("  %-*s  %s\n", maxw, devs[i].name, devs[i].desc);
+}
+
+static void list_devices(const char *kind, const GemuDevDesc *devs, int n) {
+    char heading[64];
+    snprintf(heading, sizeof(heading), "Available %s", kind);
+    gemu_print_table(heading, devs, n);
+}
+
+static void list_displays(unsigned mask) {
+    /* Build a temporary table of only the supported entries */
+    GemuDevDesc tmp[N_DISPLAYS];
+    int n = 0;
+    for (int i = 0; i < N_DISPLAYS; i++)
+        if (mask & GEMU_DISP_F(display_table[i].type)) {
+            tmp[n].name = display_table[i].name;
+            tmp[n++].desc = display_table[i].desc;
+        }
+    gemu_print_table("Available display backends", tmp, n);
+}
+
+static void split_machine_spec(const char *spec, char *machine, size_t machine_sz,
+                               const char **opts) {
+    const char *comma = strchr(spec, ',');
+    size_t len = comma ? (size_t)(comma - spec) : strlen(spec);
+    if (len >= machine_sz) len = machine_sz - 1;
+    memcpy(machine, spec, len);
+    machine[len] = '\0';
+    *opts = comma ? comma + 1 : NULL;
+}
+
+/* ── Validation helpers ──────────────────────────────────────────────────── */
+
+static bool is_help(const char *s) {
+    return strcmp(s, "?") == 0 || strcmp(s, "help") == 0;
+}
+
+static bool dev_validate(const char *prog, const char *flag,
+                         const GemuDevDesc *devs, int n, const char *val) {
+    for (int i = 0; i < n; i++)
+        if (strcmp(devs[i].name, val) == 0) return true;
+    gemu_err("%s: unknown %s '%s' (try %s ?)\n", prog, flag, val, flag);
+    return false;
+}
+
+static bool parse_display(const GemuArgsDef *def, const char *v, GemuArgs *out) {
+    /* TYPE[,OPTION...], as QEMU's -display */
+    const char *opts = strchr(v, ',');
+    size_t name_len = opts ? (size_t)(opts - v) : strlen(v);
+    bool found = false;
+    for (int d = 0; d < N_DISPLAYS; d++)
+        if ((def->display_mask & GEMU_DISP_F(display_table[d].type)) &&
+            strlen(display_table[d].name) == name_len &&
+            strncmp(display_table[d].name, v, name_len) == 0) {
+            out->display_type = display_table[d].type;
+            found = true;
+            break;
+        }
+    if (!found) {
+        gemu_err("%s: unknown display '%.*s' (try -display ?)\n", def->prog, (int)name_len, v);
+        return false;
+    }
+    while (opts) {
+        const char *opt = opts + 1;
+        opts = strchr(opt, ',');
+        size_t len = opts ? (size_t)(opts - opt) : strlen(opt);
+        if (len == 16 && strncmp(opt, "show-menubar=off", 16) == 0) {
+            gemu_display_set_show_menubar(false);
+        } else if (len == 15 && strncmp(opt, "show-menubar=on", 15) == 0) {
+            gemu_display_set_show_menubar(true);
+        } else {
+            gemu_err("%s: -display %.*s: unknown option '%.*s' (supported: show-menubar=on|off)\n",
+                     def->prog, (int)name_len, v, (int)len, opt);
+            return false;
+        }
+    }
+    return true;
+}
+
+/* ── Main parser ─────────────────────────────────────────────────────────── */
+
+bool gemu_args_parse(int argc, char **argv,
+                     const GemuArgsDef *def, GemuArgs *out,
+                     int *rem_argc, char **rem_argv) {
+    static const GemuDevDesc accels[] = {
+        { "interpreter", "Interpret guest instructions one at a time" },
+    };
+    static const char *const with_value[] = { "-M", "-cpu", "-accel", "-display", "-scale", "-name" };
+    *rem_argc = 0;
+
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i], *v = NULL;
+
+        for (size_t k = 0; k < GEMU_ARRAY_LEN(with_value); k++)
+            if (strcmp(a, with_value[k]) == 0) {
+                if (i + 1 >= argc) {
+                    gemu_err("%s: %s requires an argument\n", def->prog, a);
+                    return false;
+                }
+                v = argv[++i];
+            }
+
+        if (strcmp(a, "-h") == 0 || strcmp(a, "-help") == 0 ||
+            strcmp(a, "--help") == 0) {
+            print_usage(def);
+            gemu_exit(0);
+        } else if (strcmp(a, "-S") == 0) {
+            gemu_display_set_start_paused(true);
+        } else if (strcmp(a, "--no-frame-skips") == 0 || strcmp(a, "-no-frame-skips") == 0) {
+            gemu_display_set_frame_skip(false);
+        } else if (strcmp(a, "-name") == 0) {
+            char name[64];
+            snprintf(name, sizeof(name), "%.*s", (int)strcspn(v, ","), v);
+            gemu_set_vm_name(name);
+        } else if (strcmp(a, "-M") == 0) {
+            static char machine_name[64];
+            if (is_help(v)) {
+                list_devices("machines", def->machines, def->n_machines);
+                gemu_exit(0);
+            }
+            split_machine_spec(v, machine_name, sizeof(machine_name), &out->machine_opts);
+            if (!dev_validate(def->prog, "-M", def->machines, def->n_machines, machine_name))
+                return false;
+            out->machine = machine_name;
+        } else if (strcmp(a, "-cpu") == 0) {
+            if (is_help(v)) {
+                list_devices("CPUs", def->cpus, def->n_cpus);
+                gemu_exit(0);
+            }
+            if (def->n_cpus == 0) {
+                gemu_err("%s: -cpu not supported\n", def->prog);
+                return false;
+            }
+            if (!dev_validate(def->prog, "-cpu", def->cpus, def->n_cpus, v))
+                return false;
+            out->cpu = v;
+        } else if (strcmp(a, "-accel") == 0) {
+            if (is_help(v)) {
+                list_devices("accelerators", accels, 1);
+                gemu_exit(0);
+            }
+            if (!dev_validate(def->prog, "-accel", accels, 1, v))
+                return false;
+            out->accel = v;
+        } else if (strcmp(a, "-display") == 0) {
+            if (is_help(v)) {
+                list_displays(def->display_mask);
+                gemu_exit(0);
+            }
+            if (!parse_display(def, v, out))
+                return false;
+        } else if (strcmp(a, "-scale") == 0) {
+            int s = atoi(v);
+            out->display_scale = s < 1 ? 1 : s;
+        } else if (a[0] != '-') {
+            out->rom_path = a;                  /* positional: ROM path */
+        } else {
+            /* Unknown flag: pass back to the caller */
+            rem_argv[(*rem_argc)++] = argv[i];
+            /* if the next token looks like a value (no leading -), consume it too */
+            if (i + 1 < argc && argv[i + 1][0] != '-')
+                rem_argv[(*rem_argc)++] = argv[++i];
+        }
+    }
+    return true;
+}

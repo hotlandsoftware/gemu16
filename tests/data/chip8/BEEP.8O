@@ -1,0 +1,17 @@
+# GEMU16 sound test: each keypad key beeps and shows its hex digit.  0 is the
+# shortest beep (4 frames, 1/15 s), F the longest (64 frames, about 1 s).
+
+: main
+	va := 28
+	vb := 13
+	loop
+		v1 := key
+		i := hex v1
+		clear
+		sprite va vb 5
+		v2 := v1
+		v2 += 1
+		v2 += v2
+		v2 += v2
+		buzzer := v2
+	again
