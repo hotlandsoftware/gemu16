@@ -33,6 +33,13 @@ typedef struct RcaVipState {
     int      key_down;    /* the lowest key held, -1 = none */
     int      ascii_key;   /* pending ASCII key, -1 = none */
 
+    /* With the VIP's own monitor ROM at 8000h the board is wired as the real
+     * one (vip_monitor_rom()); else as GEMU's has always been. */
+    bool     real_wiring;
+    bool     boot;        /* since a reset, until OUT 4: the ROM is read at 0000h too */
+    bool     hold_c;      /* C held for the frame after a reset: nothing to run at 0000h */
+    uint8_t  key_latch;   /* OUT 2: the key EF3 is about */
+
     /* Simple front-panel inputs used by VIP loaders/monitors. */
     bool     ef2_down;
 } RcaVipState;

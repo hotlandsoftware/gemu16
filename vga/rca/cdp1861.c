@@ -6,7 +6,11 @@
 
 void cdp1861_init(Cdp1861 *vdc) { memset(vdc, 0, sizeof(*vdc)); }
 
-void cdp1861_reset(Cdp1861 *vdc) { cdp1861_init(vdc); }
+void cdp1861_reset(Cdp1861 *vdc) {
+    bool wiring = vdc->int_with_display;
+    cdp1861_init(vdc);
+    vdc->int_with_display = wiring;
+}
 
 static void advance(Cdp1861 *vdc, unsigned n) {
     n += vdc->mcycle;
@@ -27,11 +31,13 @@ static void sync(Cdp1861 *vdc, Cdp1802 *cpu) {
      * windows near frame boundaries; HIGH (EF=1) during active display. */
     cpu->EF[0] = !((lc >= 60 && lc <= 63) || (lc >= 188 && lc <= 191));
 
-    /* The interrupt, at machine cycle 2 of line 62: the real CDP1861 always
-     * asserts INT then, display on or not.  (Gating it on display_on is a
-     * deadlock on machines, the Pecom 32 for one, where the interrupt
-     * routine is the only code that turns the display on.) */
-    if (lc == 62 && mc == 2) {
+    /* The interrupt, at machine cycle 2 of line 62, display on or not.
+     * (Gating it on display_on is a deadlock on machines, the Pecom 32 for
+     * one, where the interrupt routine is the only code that turns the
+     * display on.)  The real chip does hold it back while the display is
+     * off, and the VIP's monitor ROM counts on that: it points R1 at its
+     * interrupt routine just before it turns the display on. */
+    if (lc == 62 && mc == 2 && (vdc->display_on || !vdc->int_with_display)) {
         cdp1802_request_irq(cpu);
         vdc->int_fired = true;
     }

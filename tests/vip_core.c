@@ -105,6 +105,37 @@ static void state_checks(void) {
     rca_vip_destroy(t);
 }
 
+/* The reset latch of a VIP with a monitor ROM comes back with a state. */
+static void monitor_checks(void) {
+    RcaConfig c = vip_config(RCA_VGA_CDP1861, RCA_KEYBOARD_KEYPAD);
+    uint8_t *a;
+    size_t na;
+    write_monitor();
+    c.roms[0].path = "VIPMON.ROM";
+    c.roms[0].addr = 0x8000;
+    c.n_roms = 1;
+    RcaVipState *s = rca_vip_create(&c);
+    CHECK(s && s->real_wiring && s->boot && s->cpu->mem_read == vip_boot_read);
+    CHECK(gemu_machine_save_state(s->core->machine, &a, &na));
+    s->keys[7] = 1;
+    vip_frame(s);
+    CHECK(!s->boot && !s->cpu->mem_read && s->key_latch == 7 && s->mem[0x501] == 1);
+    CHECK(gemu_machine_load_state(s->core->machine, a, na));
+    CHECK(s->boot && s->cpu->mem_read == vip_boot_read && s->key_latch == 0 && !s->mem[0x501]);
+    vip_frame(s);
+    CHECK(!s->boot && !s->cpu->mem_read && s->mem[0x501] == 1);
+    rca_vip_reset(s);
+    CHECK(s->boot && s->vdc->int_with_display && s->cpu->mem_read == vip_boot_read);
+    rca_vip_destroy(s);
+    free(a);
+    c.has_start_addr = true;                 /* told to start somewhere else: as without one */
+    c.start_addr = 0;
+    s = rca_vip_create(&c);
+    CHECK(s && !s->real_wiring && !s->boot && !s->cpu->mem_read);
+    rca_vip_destroy(s);
+    remove("VIPMON.ROM");
+}
+
 /* Q's tone, by the frame. */
 static void sound_checks(void) {
     static const uint8_t idle[] = { 0x00, 0x30, 0x00 };
@@ -160,6 +191,7 @@ int main(void) {
     script();
     CHECK(at_line == sizeof golden / sizeof golden[0]);
     state_checks();
+    monitor_checks();
     sound_checks();
     rom_checks();
     printf("vip_core: %u checks passed\n", checks);

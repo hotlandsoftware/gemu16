@@ -53,7 +53,8 @@ static const GemuArgsDef def = {
         "\nExample commands:\n"
         "  GEMU -M vip -device vip-keypad -rom GAME.BIN\n"
         "  GEMU -M vip -vga cdp1869 -rom FPBCOLOR.BIN\n"
-        "  GEMU -M vip -device keypad -rom 0x8000:MONITOR.ROM -start 0x8000\n",
+        "  GEMU -M vip -device keypad -rom 0x8000:MONITOR.ROM -rom 0x0000:CHIP8.BIN\n"
+        "       -rom 0x0200:GAME.CH8   (with nothing at 0x0000: the monitor)\n",
 };
 
 /* ── ROM load helper ─────────────────────────────────────────────────────── */

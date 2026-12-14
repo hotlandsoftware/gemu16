@@ -45,6 +45,26 @@ static const unsigned char inputs[] = {
     0x30, 0x07,
 };
 
+/* A monitor at 8000h (vip_monitor_rom()): the reset, OUT 4, the keypad on
+ * OUT 2 and EF3.  It starts as RCA's does, then copies 0000h to 0500h and has
+ * 0501h say whether key 7 is held and 0502h whether EF4 is low. */
+static const unsigned char monitor_rom[] = {
+    0xF8, 0x80, 0xB2, 0xF8, 0x08, 0xA2, 0xE2, 0xD2,     /* on at 8008 with R2 */
+    0x64, 0x00,                                         /* OUT 4: the RAM at 0000h */
+    0xF8, 0x00, 0xB4, 0xA4, 0xF8, 0x05, 0xB6, 0xF8, 0x00, 0xA6,
+    0x04, 0x56, 0x16,                                   /* 0500 = (0000) */
+    0x62, 0x07,                                         /* OUT 2: key 7 */
+    0xF8, 0x00, 0x3E, 0x1F, 0xF8, 0x01, 0x56, 0x16,     /* 19: 0501 = EF3 low */
+    0xF8, 0x00, 0x3F, 0x27, 0xF8, 0x01, 0x56, 0x26,     /* 21: 0502 = EF4 low */
+    0x30, 0x19,
+};
+
+static void write_monitor(void) {
+    FILE *f = fopen("VIPMON.ROM", "wb");
+    CHECK(f && fwrite(monitor_rom, 1, sizeof monitor_rom, f) == sizeof monitor_rom);
+    fclose(f);
+}
+
 static void ignore_panic(Cdp1802 *c, const char *why, void *ud) { (void)c; (void)why; (void)ud; }
 
 static void write_tape(void) {
@@ -115,6 +135,43 @@ static void script(void) {
         if (done % 25 == 0) report(s, "inputs", 0, done);
     }
     rca_vip_destroy(s);
+
+    /* a monitor ROM: the real wiring.  Some runs go on
+     * from it into noise, or have the stand-in at 0000h. */
+    write_monitor();
+    for (int run = 0; run < 24; run++) {
+        bool vis = run % 4 == 3;
+        rnd_state = (uint32_t)(run + 1) * 0x7F4A7C15UL;
+        write_tape();
+        c = vip_config(vis ? RCA_VGA_CDP1869 : RCA_VGA_CDP1861, RCA_KEYBOARD_BOTH);
+        if (run % 2) c.tape_path = "VIP.TAP";
+        c.roms[0].path = "VIPMON.ROM";
+        c.roms[0].addr = 0x8000;
+        c.n_roms = 1;
+        s = rca_vip_create(&c);
+        CHECK(s && s->real_wiring && s->boot);
+        s->cpu->panic = ignore_panic;
+        if (run % 3) {
+            for (uint32_t a = 0; a < 0x10000; a++) {
+                uint32_t r = rnd();
+                static const unsigned char often[] = {
+                    0x69, 0x61, 0x62, 0x62, 0x62, 0x64, 0x6B, 0x35, 0x36, 0x36, 0x36, 0x37, 0x3D,
+                    0x3E, 0x3E, 0x3E, 0x3F, 0x70 };
+                if (a < 0x8000 || a >= 0x8017)
+                    s->mem[a] = (uint8_t)(r >> 8 & 7 ? r : often[(r >> 16) % sizeof often]);
+            }
+            if (run % 3 == 2) memcpy(s->mem, standin, sizeof standin);
+        }
+        for (done = 1; done <= 12; done++) {
+            for (int k = 0; k < 16; k++) s->keys[k] = rnd() % 3 == 0;
+            s->ef2_down = rnd() % 4 == 0;
+            if (rnd() % 2) s->ascii_key = (int)(rnd() % 96 + 32);
+            vip_frame(s);
+            if (done % 4 == 0 || done < 3) report(s, "monitor", run, done);
+        }
+        rca_vip_destroy(s);
+    }
+    remove("VIPMON.ROM");
 
     /* programs that are noise, with more of the instructions that matter;
      * every other one behind the stand-in's interrupt routine */
