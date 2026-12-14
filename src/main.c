@@ -13,6 +13,7 @@ HINSTANCE gemu_win16_instance, gemu_win16_previous;
 int       gemu_win16_show;
 
 int chip8_setup(int argc, char *argv[]);
+int rca_setup(int argc, char *argv[]);
 
 typedef int (*SetupFn)(int argc, char *argv[]);
 
@@ -24,6 +25,7 @@ typedef struct {
 
 static const MachineEntry MACHINES[] = {
     { "chip8", chip8_setup, "Generic CHIP-8 interpreter" },
+    { "vip",   rca_setup,   "RCA COSMAC VIP (1977)" },
 };
 
 #define N_MACHINES ((int)(sizeof MACHINES / sizeof *MACHINES))
@@ -67,19 +69,25 @@ static void machine_spec_name(const char *spec, char *out, size_t out_sz) {
 
 /* ── No arguments ────────────────────────────────────────────────────────────
  * GEMU opens its Machine Manager then.  Here, started from Program Manager
- * or File Manager by a double click, it asks for a program: which machine
- * goes with it is clear while there's one. */
-static bool choose_program(char *path, size_t len) {
+ * or File Manager by a double click, it asks for a program: its
+ * extension says which machine, or else the kind of files listed.  NULL:
+ * cancelled. */
+static const char *choose_program(char *path, size_t len) {
     OPENFILENAME ofn;
     memset(&ofn, 0, sizeof(ofn));
     path[0] = 0;
     ofn.lStructSize = sizeof(ofn);
-    ofn.lpstrFilter = "CHIP-8 programs (*.ch8;*.8o)\0*.ch8;*.8o\0All files (*.*)\0*.*\0";
+    ofn.lpstrFilter = "CHIP-8 programs (*.ch8;*.8o)\0*.ch8;*.8o\0"
+                      "COSMAC VIP programs (*.bin;*.rom;*.vip)\0*.bin;*.rom;*.vip\0All files (*.*)\0*.*\0";
     ofn.lpstrFile   = path;
     ofn.nMaxFile    = len;
     ofn.lpstrTitle  = "GEMU - Open a program";
     ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
-    return GetOpenFileName(&ofn) != 0;
+    if (!GetOpenFileName(&ofn)) return NULL;
+    if (gemu_path_has_ext(path, ".ch8") || gemu_path_has_ext(path, ".8o")) return "chip8";
+    if (gemu_path_has_ext(path, ".bin") || gemu_path_has_ext(path, ".rom") ||
+        gemu_path_has_ext(path, ".vip")) return "vip";
+    return ofn.nFilterIndex == 2 ? "vip" : "chip8";
 }
 
 /* ── Entry point ─────────────────────────────────────────────────────────── */
@@ -88,7 +96,9 @@ static int gemu_main(int argc, char *argv[]) {
     if (argc == 1) {
         static char path[260];
         static char *args[] = { "GEMU", "-M", "chip8", "-rom", path, NULL };
-        if (!choose_program(path, sizeof(path))) return 0;
+        const char *machine = choose_program(path, sizeof(path));
+        if (!machine) return 0;
+        args[2] = (char *)machine;
         return gemu_main(5, args);
     }
 

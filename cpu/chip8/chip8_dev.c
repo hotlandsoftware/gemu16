@@ -1,22 +1,78 @@
-/*
- * Running the CHIP-8 interpreter for a frame's instructions: what GEMU's
- * chip8_dev.c does as a core device.  The core's devices and scheduler
- * (gemu/dev) aren't ported: they count picoseconds in 64 bits, with 128-bit
- * products.  With one CPU and one 60 Hz timer they come down to this: run
- * the budget, then the timers tick (chip8_frame() in machine_chip8.c).
- */
-#include "chip8.h"
+/* The CHIP-8 interpreter as a core device: see chip8_dev.h. */
+#include "chip8_dev.h"
+#include "gemu/dev/state.h"
+#include <stdio.h>
+#include <stdlib.h>
 
-/* Executes translated blocks until the budget is spent or a key wait (Fx0A)
- * stalls it; the rest of the budget is then idle time.  A block that ends
- * past the budget doesn't take the next run's time. */
-void chip8_run(Chip8State *s, unsigned budget) {
-    uint32_t n = 0;
-    while (n < budget && !s->wait_key) {
+typedef struct {
+    Chip8State    c8;
+    GemuExecutor *exec;
+    uint32_t      ran;
+} Cpu;
+
+Chip8State *gemu_chip8(GemuDevice *d) { return &((Cpu *)d->priv)->c8; }
+
+#define M(member) (ok &= GEMU_STATE_MEMBER(d, "", s, member))
+static bool cpu_init(GemuDevice *d) {
+    Chip8State *s = gemu_chip8(d);
+    gemu_tb_cache_init(&s->tb_cache, free);
+    s->PC = CHIP8_ROM_BASE;
+    s->rng = 0xDEADBEEFUL;
+    bool ok = true;
+    M(V); M(I); M(PC); M(SP); M(stack); M(delay); M(sound); M(mem); M(vram);
+    M(keys); M(keys_prev); M(wait_key); M(wait_reg); M(insn_count); M(rng);
+    return ok;
+}
+#undef M
+
+static void cpu_destroy(GemuDevice *d) { gemu_tb_cache_flush(&gemu_chip8(d)->tb_cache); }
+
+/* After a load: blocks translated from the old memory go; the display is
+ * drawn again. */
+static void cpu_post_load(GemuDevice *d) {
+    Chip8State *s = gemu_chip8(d);
+    gemu_tb_cache_flush(&s->tb_cache);
+    s->draw_flag = true;
+}
+
+static void cpu_describe(GemuDevice *d, char *buf, size_t len) {
+    const Chip8State *s = gemu_chip8(d);
+    int n = snprintf(buf, len, "PC %03X I %03X SP %X DT %02X ST %02X%s\n", s->PC, s->I, s->SP,
+                     s->delay, s->sound, s->wait_key ? " (waiting for a key)" : "");
+    for (int r = 0; r < CHIP8_NUM_REGS && n >= 0 && (size_t)n < len; r++)
+        n += snprintf(buf + n, len - (size_t)n, "V%X %02X%s", r, s->V[r], r == CHIP8_NUM_REGS - 1 ? "" : " ");
+    if (n >= 0 && (size_t)n < len)
+        snprintf(buf + n, len - (size_t)n, "\n%lu instructions, %lu blocks translated",
+                 (unsigned long)s->insn_count, (unsigned long)s->tb_misses);
+}
+
+const GemuDeviceType gemu_chip8_type = {
+    .name = "chip8", .desc = "CHIP-8 interpreter", .size = sizeof(Cpu),
+    .init = cpu_init, .destroy = cpu_destroy, .describe = cpu_describe, .post_load = cpu_post_load,
+};
+
+static uint32_t exec_run(void *ud, uint32_t budget) {
+    Cpu *c = ((GemuDevice *)ud)->priv;
+    Chip8State *s = &c->c8;
+    (void)budget;
+    uint32_t limit = gemu_executor_budget(c->exec), n = 0;
+    c->ran = 0;
+    while (n < limit && !s->wait_key) {
         GemuTb *tb = gemu_tb_lookup(&s->tb_cache, s->PC);
         if (!tb) tb = chip8_translate_block(s, s->PC);
         if (!tb) break;
         chip8_execute_tb(s, tb);
         n += tb->n_insns;
+        c->ran = n < limit ? n : limit;
     }
+    return limit;   /* a key wait idles the rest; a block's overshoot is free */
+}
+
+static uint32_t exec_elapsed(void *ud) { return ((Cpu *)((GemuDevice *)ud)->priv)->ran; }
+
+GemuExecutor *gemu_chip8_exec(GemuDevice *d, uint32_t hz) {
+    Cpu *c = d->priv;
+    static const GemuExecutorOps ops = { exec_run, exec_elapsed };
+    if (!c->exec) c->exec = gemu_executor_new(d, hz, &ops, d);
+    return c->exec;
 }

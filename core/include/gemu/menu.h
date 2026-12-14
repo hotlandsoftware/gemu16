@@ -7,7 +7,7 @@
  * that draw it; here it's gemu_menubar_win16.c alone).
  *
  * The display layer builds the standard bar for each window
- * (gemu_display_build_menubar() in gemu_display_menu.c): Machine, Help.  It's
+ * (gemu_display_build_menubar() in gemu_display_menu.c): Machine, Blocks, Input, Help.  It's
  * rebuilt whenever a menu opens, so checkmarks are always current.
  */
 

@@ -1,0 +1,23 @@
+#pragma once
+/*
+ * The CHIP-8 interpreter as a core device: it owns its Chip8State
+ * (registers, timers, the 4 KB memory, the display, the keys, the
+ * translated-block cache) and registers its state; after a load the cache
+ * is flushed and the display marked for drawing.
+ *
+ * gemu_chip8_exec() makes it the machine's executor at hz instructions a
+ * second (a frame's worth times 60).  A run executes translated blocks
+ * until its budget is spent or a key wait (Fx0A) stalls it; the rest of
+ * the budget is then idle time.  A block that ends past the budget doesn't
+ * take the next run's time (the run reports its budget): a frame runs its
+ * instructions per frame.  GEMU's stop_before hook isn't here: it's the
+ * monitor's, for breakpoints.
+ */
+#include "chip8.h"
+#include "gemu/dev/device.h"
+#include "gemu/dev/scheduler.h"
+
+extern const GemuDeviceType gemu_chip8_type;
+
+Chip8State   *gemu_chip8(GemuDevice *d);
+GemuExecutor *gemu_chip8_exec(GemuDevice *d, uint32_t hz);

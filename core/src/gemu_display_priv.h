@@ -3,6 +3,9 @@
 #include "gemu/menu.h"
 
 #define GEMU_DISPLAY_MAX_ACTIONS 32
+#define GEMU_DISPLAY_MAX_MEDIA   4
+#define GEMU_DISPLAY_MAX_PORTS   4
+#define GEMU_DISPLAY_RAW_QUEUE   32
 
 struct GemuDisplay {
     /* Per-frame input state (written by do_poll, read by public API) */
@@ -16,18 +19,33 @@ struct GemuDisplay {
     bool paused;
     bool paused_title;
 
+    /* Characters typed, not read yet */
+    uint8_t  raw_queue[GEMU_DISPLAY_RAW_QUEUE];
+    int      raw_head, raw_tail;
+
+    GemuMediaDevice media[GEMU_DISPLAY_MAX_MEDIA];
+    int             n_media;
+    GemuInputPort   ports[GEMU_DISPLAY_MAX_PORTS];
+    int             n_ports;
+
     /* Frame skip (gemu_display.c) */
     bool     skipped;       /* the last frame wasn't drawn */
     uint32_t last_frame_ms;
     unsigned sleeps_seen;   /* gemu_sleeps() then */
 
     void (*ui_about)(struct GemuDisplay *);
+    void (*ui_menus_changed)(struct GemuDisplay *);   /* the bar has another menu */
+    /* A file, or one of a list: false / -1 when the user cancels */
+    bool (*ui_choose_file)(struct GemuDisplay *, const char *title, char *path, size_t len);
+    int  (*ui_choose_item)(struct GemuDisplay *, const char *title, const char *prompt,
+                           const char *accept, const char *const *items, int n, int sel);
     /* The Input menu: the input devices' pages of bindings, their names, and
      * changing them; NULL when the machine has no keys to rebind */
     int  (*ui_input_pages)(struct GemuDisplay *);
     void (*ui_input_page_label)(struct GemuDisplay *, int page, char *buf, size_t len);
     void (*ui_input_config)(struct GemuDisplay *, int page);
     void (*do_reset_input_bindings)(struct GemuDisplay *);
+    void (*do_set_input)(struct GemuDisplay *, const GemuDisplayConfig *cfg);
 
     /* Backend vtable */
     void     (*do_take_indexed)(struct GemuDisplay *, const uint8_t *px, const uint32_t *pal,
@@ -40,6 +58,9 @@ struct GemuDisplay {
 };
 
 GemuDisplay *gemu_display_win16_create(const GemuDisplayConfig *cfg);
+
+/* For the backend: a character was typed. */
+void gemu_display_push_raw(GemuDisplay *d, uint8_t ch);
 
 /* ── Menus (gemu_display_menu.c) ─────────────────────────────────────────── */
 /* The standard menu bar for this window; free with gemu_menu_free(). */
@@ -55,19 +76,24 @@ bool gemu_ini_write(const char *section, const char *key, const char *value);
 
 /* ── Input bindings, for the Input menu ─────────────────────────────────────
  * The machine's actions and each one's key in GEMU.INI's [ini_section]
- * ("A=Z"), as the window's build_bindings() reads it.  One device, so one
- * page, named after the section. */
+ * ("A=Z"), as the window's build_bindings() reads it, in the machine's
+ * pages (none: one, named after the section). */
 typedef struct {
     const GemuActionDef *actions;
     int                  n_actions;
     const char          *ini_section;
+    const GemuInputPage *pages;
+    int                  n_pages;
 } GemuInputSet;
 
 /* From the display config.  Without a section to keep them in, the keys are
  * the defaults and there's no page: nothing to rebind. */
 void gemu_input_set_init(GemuInputSet *s, const GemuDisplayConfig *cfg);
 int  gemu_input_page_count(const GemuInputSet *s);
+/* "nes-controller", repeated names numbered: "nes-controller (2)" */
 void gemu_input_page_label(const GemuInputSet *s, int page, char *buf, size_t len);
+/* The actions on a page: actions[*first .. *first + *count) */
+void gemu_input_page_range(const GemuInputSet *s, int page, int *first, int *count);
 /* Action i's key name: GEMU.INI's, else the default; "" for none */
 void gemu_input_key(const GemuInputSet *s, int i, char *buf, size_t len);
 /* Bind action i to key `name` ("" for none); false if GEMU.INI can't be written */

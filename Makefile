@@ -2,8 +2,8 @@
 # Open Watcom v2 (AUR: openwatcom-v2).
 #
 #   make                the emulator
-#   make check          the CHIP-8 tests, 16-bit, in DOSBox-X
-#   make install        copies it and the demo to $(DESTDIR) (default:
+#   make check          the tests, 16-bit, in DOSBox-X (check-NAME: one of them)
+#   make install        copies it and the demos to $(DESTDIR) (default:
 #                       ~/dosbox-x/GEMU16, C:\GEMU16 in win31.conf)
 
 WATCOM  ?= /opt/watcom
@@ -14,29 +14,39 @@ DESTDIR ?= $(HOME)/dosbox-x/GEMU16
 DOSBOX  ?= dosbox-x
 
 WINC := $(WATCOM)/h;$(WATCOM)/h/win
-INCS := -i=core/include -i=core/src -i=cpu/chip8
+INCS := -i=core/include -i=core/src -i=cpu/chip8 -i=cpu/rca -i=vga/rca -i=hardware/rca \
+        -i=hardware/device
 # -ml: far code and data; -2: any CPU Windows 3.1 runs on; -zWs: Windows
 # prologues, callbacks finding their data segment through SS
 CFLAGS := -zq -ml -2 -za99 -wx -we -wcd=303 -ox $(INCS)
 WINFLAGS := $(CFLAGS) -bt=windows -zWs
 DOSFLAGS := $(CFLAGS) -bt=dos
 
-SRCS := src/main.c src/chip8_setup.c \
+RCA_SRCS := cpu/rca/cdp1802.c cpu/rca/cdp1802_dev.c vga/rca/cdp1861.c vga/rca/cdp1861_dev.c \
+            vga/rca/cdp1869.c vga/rca/cdp1869_dev.c hardware/device/input/rca_keyboard.c \
+            hardware/device/storage/tape.c
+
+SRCS := src/main.c src/chip8_setup.c src/rca_setup.c $(RCA_SRCS) \
+        hardware/machine/rca/machine_vip.c \
         cpu/chip8/chip8_cpu.c cpu/chip8/chip8_dev.c cpu/chip8/octo.c \
         hardware/machine/chip8/machine_chip8.c \
-        core/src/args.c core/src/console_win16.c core/src/gemu_display.c \
+        core/src/args.c core/src/beeper.c core/src/console_win16.c core/src/gemu_display.c \
         core/src/gemu_display_menu.c core/src/gemu_display_win16.c \
-        core/src/gemu_menubar_win16.c core/src/input_dialog_win16.c \
+        core/src/gemu_menubar_win16.c core/src/input_dialog_win16.c core/src/list_dialog_win16.c \
         core/src/memory.c core/src/menu.c \
         core/src/tcg.c core/src/tone_out_win16.c core/src/util.c core/src/video_win16.c core/src/win16_keys.c
+DEV_SRCS := $(wildcard core/src/dev/*.c)
+SRCS += $(DEV_SRCS)
 OBJS := $(SRCS:%.c=build/%.obj)
-HDRS := $(shell find core cpu -name '*.h')
+HDRS := $(shell find core cpu hardware vga -name '*.h')
 
 TEST_SRCS := tests/chip8_core.c cpu/chip8/chip8_cpu.c cpu/chip8/chip8_dev.c \
-             cpu/chip8/octo.c core/src/memory.c core/src/tcg.c
+             cpu/chip8/octo.c core/src/beeper.c core/src/memory.c core/src/tcg.c $(DEV_SRCS)
 TEST_OBJS := $(TEST_SRCS:%.c=build/dos/%.obj)
+VIP_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/vip_core.c $(RCA_SRCS) core/src/beeper.c \
+                 core/src/memory.c $(DEV_SRCS))
 
-.PHONY: all check install clean
+.PHONY: all check check-chip8 check-vip install clean
 .DELETE_ON_ERROR:
 all: bin/GEMU.EXE
 
@@ -48,6 +58,7 @@ build/dos/%.obj: %.c $(HDRS) Makefile
 	@mkdir -p $(dir $@)
 	INCLUDE='$(WATCOM)/h' $(OWBIN)/wcc $(DOSFLAGS) -fo=$@ $<
 build/dos/tests/chip8_core.obj: hardware/machine/chip8/machine_chip8.c
+build/dos/tests/vip_core.obj: hardware/machine/rca/machine_vip.c tests/vip_script.inc tests/vip_golden.inc
 
 build/gemu16.res: packaging/windows/gemu16.rc packaging/windows/gemu.ico
 	@mkdir -p build
@@ -62,17 +73,37 @@ bin/GEMU.EXE: $(OBJS) build/gemu16.res
 	  printf 'file %s\n' $(OBJS); \
 	  echo "library mmsystem, commdlg"; } > build/gemu16.lnk
 	$(OWBIN)/wlink @build/gemu16.lnk
-	$(OWBIN)/wrc -q -bt=windows build/gemu16.res $@
+	@# -s0: no fastload section, the code is too big for one
+	$(OWBIN)/wrc -q -bt=windows -s0 build/gemu16.res $@
+
+# The device core's tests, GEMU's own: tests/dev_NAME.c, each a program
+DEV_OBJS := $(DEV_SRCS:%.c=build/dos/%.obj)
+DEV_TESTS := device option line scheduler space screen state
+build/dos/tests/dev_%.obj: tests/dev_%.c tests/dev_env.h tests/dev_time.inc $(HDRS) Makefile
+	@mkdir -p $(dir $@)
+	INCLUDE='$(WATCOM)/h' $(OWBIN)/wcc $(DOSFLAGS) -fo=$@ $<
+build/dos/%.EXE: build/dos/tests/dev_%.obj $(DEV_OBJS)
+	$(OWBIN)/wlink op q sys dos name $@ op stack=16384 $(patsubst %,file %,$^)
+.PRECIOUS: build/dos/tests/dev_%.obj build/dos/%.EXE
+$(DEV_TESTS:%=check-%): check-%: build/dos/%.EXE
+	tests/run_dos.sh $(DOSBOX) $<
 
 build/dos/C8TEST.EXE: $(TEST_OBJS)
 	$(OWBIN)/wlink op q sys dos name $@ op stack=8192 $(patsubst %,file %,$(TEST_OBJS))
 
-check: build/dos/C8TEST.EXE
+build/dos/VIPTEST.EXE: $(VIP_TEST_OBJS)
+	$(OWBIN)/wlink op q sys dos name $@ op stack=8192 $(patsubst %,file %,$(VIP_TEST_OBJS))
+
+check: check-chip8 check-vip $(DEV_TESTS:%=check-%)
+check-chip8: build/dos/C8TEST.EXE
 	tests/run_dos.sh $(DOSBOX) build/dos/C8TEST.EXE
+check-vip: build/dos/VIPTEST.EXE
+	tests/run_dos.sh $(DOSBOX) build/dos/VIPTEST.EXE
 
 install: all
 	mkdir -p $(DESTDIR)
-	cp bin/GEMU.EXE tests/data/chip8/DEMO.8O tests/data/chip8/BEEP.8O $(DESTDIR)/
+	cp bin/GEMU.EXE tests/data/chip8/DEMO.8O tests/data/chip8/BEEP.8O \
+	   tests/data/rca/VIPDEMO.BIN $(DESTDIR)/
 
 clean:
 	rm -rf build bin

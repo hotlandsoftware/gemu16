@@ -12,6 +12,8 @@
 #include "gemu/video_win16.h"
 #include "gemu_menubar_win16.h"
 #include "input_dialog_win16.h"
+#include "list_dialog_win16.h"
+#include <commdlg.h>
 #include <mmsystem.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -136,6 +138,7 @@ static bool on_message(void *ud, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRES
         /* with Alt held it's Windows': Alt+F, Alt+F4, Alt+Tab... */
         if (down && msg == WM_SYSKEYDOWN && !key_bits(b, gemu_win16_key_from_vk(VK_MENU, 0)))
             return false;
+        if (down && wp == VK_DELETE) gemu_display_push_raw(d, 0x7F);   /* (no WM_CHAR) */
         set_held(b, kc, down);
         if (key_bits(b, kc)) {
             update_actions(b);
@@ -143,6 +146,10 @@ static bool on_message(void *ud, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRES
         }
         return false;                /* Alt, F10, Alt+F4... do what they do in Windows */
     }
+
+    case WM_CHAR:
+        if (wp > 0 && wp < 0x80) gemu_display_push_raw(d, (uint8_t)wp);
+        return true;
 
     case WM_KILLFOCUS:
     case WM_INITMENU:
@@ -210,13 +217,54 @@ static GemuMenu *build_menubar(void *ud) {
     return gemu_display_build_menubar(ud);
 }
 
+static void w16_ui_menus_changed(GemuDisplay *d) {
+    W16Backend *b = d->backend;
+    if (!gemu_display_show_menubar()) return;       /* -display win16,show-menubar=off */
+    gemu_menubar_win16_free(b->menubar);
+    b->menubar = gemu_menubar_win16_new(gemu_video_win16_window(b->video), build_menubar, d);
+    gemu_video_win16_menu_changed(b->video);
+}
+
 static void w16_ui_about(GemuDisplay *d) {
     W16Backend *b = d->backend;
     MessageBox(gemu_video_win16_window(b->video), gemu_display_about_text(), "About GEMU",
                MB_OK | MB_ICONINFORMATION);
 }
 
+static bool w16_ui_choose_file(GemuDisplay *d, const char *title, char *path, size_t len) {
+    W16Backend *b = d->backend;
+    OPENFILENAME ofn;
+    memset(&ofn, 0, sizeof(ofn));
+    path[0] = 0;
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner   = gemu_video_win16_window(b->video);
+    ofn.lpstrFilter = "All files (*.*)\0*.*\0";
+    ofn.lpstrFile   = path;
+    ofn.nMaxFile    = len;
+    ofn.lpstrTitle  = title;
+    ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    release_all_keys(b);
+    return GetOpenFileName(&ofn) != 0;
+}
+
+static int w16_ui_choose_item(GemuDisplay *d, const char *title, const char *prompt,
+                              const char *accept, const char *const *items, int n, int sel) {
+    W16Backend *b = d->backend;
+    release_all_keys(b);
+    int picked = gemu_list_dialog_win16(gemu_video_win16_window(b->video), title, prompt,
+                                        accept, items, n, sel);
+    release_all_keys(b);
+    return picked;
+}
+
 /* Input > (device): its keys, in a dialog; the machine waits meanwhile */
+static void w16_do_set_input(GemuDisplay *d, const GemuDisplayConfig *cfg) {
+    W16Backend *b = d->backend;
+    gemu_input_set_init(&b->inputs, cfg);
+    build_bindings(b);
+    release_all_keys(b);
+}
+
 static int w16_ui_input_pages(GemuDisplay *d) {
     W16Backend *b = d->backend;
     return gemu_input_page_count(&b->inputs);
@@ -262,6 +310,8 @@ GemuDisplay *gemu_display_win16_create(const GemuDisplayConfig *cfg) {
     if (!scale) {
         scale = 1;
         while (w * scale < W16_MIN_WIDTH) scale++;
+        /* (the VIP's 64x128 is tall: leave room for the title and the menu) */
+        while (scale > 1 && (long)h * scale > GetSystemMetrics(SM_CYSCREEN) - 80) scale--;
     }
     /* Windows 3.1 has no windows past 32767 pixels */
     while (scale > 1 && ((long)w * scale > 4000 || (long)h * scale > 4000)) scale--;
@@ -291,15 +341,16 @@ GemuDisplay *gemu_display_win16_create(const GemuDisplayConfig *cfg) {
     d->do_set_title    = w16_do_set_title;
     d->do_destroy      = w16_do_destroy;
     d->ui_about        = w16_ui_about;
+    d->ui_menus_changed = w16_ui_menus_changed;
+    d->ui_choose_file  = w16_ui_choose_file;
+    d->ui_choose_item  = w16_ui_choose_item;
     d->ui_input_pages          = w16_ui_input_pages;
     d->ui_input_page_label     = w16_ui_input_page_label;
     d->ui_input_config         = w16_ui_input_config;
     d->do_reset_input_bindings = w16_do_reset_input_bindings;
+    d->do_set_input            = w16_do_set_input;
 
-    if (gemu_display_show_menubar()) {   /* -display win16,show-menubar=off */
-        b->menubar = gemu_menubar_win16_new(gemu_video_win16_window(b->video), build_menubar, d);
-        gemu_video_win16_menu_changed(b->video);
-    }
+    w16_ui_menus_changed(d);
 
     timeBeginPeriod(W16_TIMER_MS);
     return d;

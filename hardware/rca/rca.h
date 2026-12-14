@@ -1,0 +1,55 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "gemu/display.h"
+
+/* The rca family; the COSMAC VIP is the one ported so far. */
+typedef enum {
+    RCA_MACHINE_COSMAC_VIP,
+} RcaMachineType;
+
+typedef enum {
+    RCA_CPU_CDP1802,
+} RcaCpuType;
+
+typedef enum {
+    RCA_VGA_CDP1861,
+    RCA_VGA_CDP1869,
+} RcaVgaType;
+
+typedef enum {
+    RCA_KEYBOARD_NONE,
+    RCA_KEYBOARD_KEYPAD,
+    RCA_KEYBOARD_VP601,
+    RCA_KEYBOARD_BOTH,
+    RCA_KEYBOARD_GENERIC,
+} RcaKeyboardType;
+
+typedef enum {
+    RCA_SOUND_NONE,
+    RCA_SOUND_PCSPK,
+} RcaSoundHwType;
+
+#define RCA_MAX_ROM_LOADS 8
+
+typedef struct {
+    const char *path;
+    uint32_t    addr;
+} RcaRomLoad;
+
+typedef struct RcaConfig {
+    RcaRomLoad      roms[RCA_MAX_ROM_LOADS];
+    int             n_roms;
+    RcaMachineType  machine;
+    RcaCpuType      cpu;
+    RcaVgaType      vga;
+    RcaKeyboardType keyboard;        /* what's plugged in: Input changes it */
+    RcaSoundHwType  sound_hw;
+    GemuDisplayType display_type;
+    int             display_scale;
+    bool            has_start_addr;
+    uint16_t        start_addr;
+    /* Compact cassette tape */
+    const char     *tape_path;       /* NULL = no tape inserted */
+    uint16_t        tape_addr;       /* load address for raw binary tapes */
+} RcaConfig;

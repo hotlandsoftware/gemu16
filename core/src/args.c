@@ -2,6 +2,7 @@
 #include "gemu/console.h"
 #include "gemu/gemu.h"
 #include "gemu/gemu_display.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,8 @@ static void print_usage(const GemuArgsDef *def) {
         gemu_out("  %-16s Machine type      (use -M ? to list)\n", "-M TYPE");
     if (def->n_cpus > 0)
         gemu_out("  %-16s CPU model         (use -cpu ? to list)\n", "-cpu TYPE");
+    if (def->n_vgas > 0)
+        gemu_out("  %-16s Video chip        (use -vga ? to list)\n", "-vga TYPE");
     gemu_out("  %-16s Execution engine  (use -accel ? to list)\n", "-accel TYPE");
     gemu_out("  %-16s Display backend   (use -display ? to list)\n", "-display TYPE");
     gemu_out("  %-16s   show-menubar=on|off (default on)\n", "  [,OPTION...]");
@@ -125,6 +128,28 @@ static bool parse_display(const GemuArgsDef *def, const char *v, GemuArgs *out) 
     return true;
 }
 
+/* ── Address:file argument helper ────────────────────────────────────────── */
+
+int gemu_parse_addr_arg(const char *prog, const char *arg,
+                        uint32_t *addr, const char **path) {
+    const char *colon = strchr(arg, ':');
+    if (!colon || (colon == arg + 1 && isalpha((unsigned char)arg[0]))) {
+        *path = arg;
+        return 0;
+    }
+    if (colon == arg) {
+        gemu_err("%s: expected ADDR:FILE, got '%s'\n", prog, arg);
+        return -1;
+    }
+    *addr = strtoul(arg, NULL, 0);              /* (stops at the colon) */
+    *path = colon + 1;
+    if (!**path) {
+        gemu_err("%s: missing file path in '%s'\n", prog, arg);
+        return -1;
+    }
+    return 1;
+}
+
 /* ── Main parser ─────────────────────────────────────────────────────────── */
 
 bool gemu_args_parse(int argc, char **argv,
@@ -133,7 +158,7 @@ bool gemu_args_parse(int argc, char **argv,
     static const GemuDevDesc accels[] = {
         { "interpreter", "Interpret guest instructions one at a time" },
     };
-    static const char *const with_value[] = { "-M", "-cpu", "-accel", "-display", "-scale", "-name" };
+    static const char *const with_value[] = { "-M", "-cpu", "-vga", "-accel", "-display", "-scale", "-name" };
     *rem_argc = 0;
 
     for (int i = 1; i < argc; i++) {
@@ -182,6 +207,18 @@ bool gemu_args_parse(int argc, char **argv,
             if (!dev_validate(def->prog, "-cpu", def->cpus, def->n_cpus, v))
                 return false;
             out->cpu = v;
+        } else if (strcmp(a, "-vga") == 0) {
+            if (is_help(v)) {
+                list_devices("video chips", def->vgas, def->n_vgas);
+                gemu_exit(0);
+            }
+            if (def->n_vgas == 0) {
+                gemu_err("%s: -vga not supported\n", def->prog);
+                return false;
+            }
+            if (!dev_validate(def->prog, "-vga", def->vgas, def->n_vgas, v))
+                return false;
+            out->vga = v;
         } else if (strcmp(a, "-accel") == 0) {
             if (is_help(v)) {
                 list_devices("accelerators", accels, 1);

@@ -1,9 +1,13 @@
 #include "chip8.h"
+#include "chip8_dev.h"
+#include "gemu/dev/device.h"
+#include "gemu/dev/scheduler.h"
+#include "gemu/dev/screen.h"
 #include "gemu/memory.h"
 #include "gemu/gemu_display.h"
 #include "gemu/console.h"
 #include "gemu/util.h"
-#include "gemu/tone_out.h"
+#include "gemu/beeper.h"
 #include "octo.h"
 #include <stdlib.h>
 #include <string.h>
@@ -28,21 +32,24 @@ static const uint8_t chip8_font[CHIP8_FONT_BYTES] = {
     0xF0, 0x80, 0xF0, 0x80, 0x80, /* F */
 };
 
-/* ── The machine ─────────────────────────────────────────────────────────────
- * The interpreter runs the frame's instructions (-hz is instructions a
- * frame); its delay and sound timers count down at each frame's end, also
- * while the program waits for a key (Fx0A).  The tone sounds while the sound
+/* ── The core machine ────────────────────────────────────────────────────────
+ * cpu (chip8): the interpreter, the machine's executor at the frame's
+ * instructions times 60 a second (-hz is instructions a frame); its delay
+ * and sound timers count down on a 60 Hz core timer, at each frame's end,
+ * also while the program waits for a key (Fx0A); the board's "screen" is
+ * the 64x32 display.  The tone sounds while the sound
  * timer runs.  GEMU's CHIP-8 is silent; the pitch is its COSMAC VIP's. */
 #define CHIP8_TONE_HZ 250
 
 struct Chip8Machine {
-    Chip8State   *cpu;
+    GemuMachine  *machine;
+    GemuDevice   *board, *cpu_dev;
+    GemuTimer    *timers;
+    GemuScreen   *screen;
+    Chip8State   *cpu;          /* the device's */
     const Chip8Config *cfg;
     uint32_t      pal[2];       /* the display's colours: off, on */
-    GemuPace      pace;
-    GemuToneOut  *tone;         /* opened by the program's first tone */
-    bool          sounding;
-    uint8_t       retry;        /* frames until the card is tried again */
+    GemuBeeper    beeper;
 };
 
 /* ── ROM loading (raw .ch8 or compiled .8o) ──────────────────────────────── */
@@ -91,38 +98,59 @@ static size_t chip8_load_rom(uint8_t *mem, const char *path, char *errbuf, size_
     GemuMemory tmp;
     tmp.data = mem;
     tmp.size = CHIP8_MEM_SIZE;
-    size_t rom_len = 0;
+    uint32_t rom_len = 0;
     if (!gemu_mem_load_file(&tmp, CHIP8_ROM_BASE, path, &rom_len) || !rom_len)
         { snprintf(errbuf, ebsz, "failed to load '%s'", path); return 0; }
-    return rom_len;
+    return (size_t)rom_len;
 }
 
-/* The 60 Hz timers: at each frame's end. */
-static void chip8_timers_tick(Chip8State *c) {
+/* The 60 Hz timers: at each frame's end, after the frame's sound. */
+static void chip8_timers_tick(void *ud, int param) {
+    Chip8Machine *s = ud;
+    Chip8State *c = s->cpu;
+    (void)param;
+    /* the tone, for as long as the timer will run */
+    gemu_beeper_frame(&s->beeper, "gemu-chip8", CHIP8_TONE_HZ,
+                      (unsigned)(c->sound * 1000UL / CHIP8_TIMER_HZ));
     if (c->delay > 0) c->delay--;
     if (c->sound > 0) c->sound--;
 }
 
-/* The frame's sound: the tone, for as long as the timer will run. */
-static void chip8_sound(Chip8Machine *s) {
-    bool on = s->cpu->sound > 0;
-    if (!s->sounding) s->retry = 0;
-    if (on && !s->tone && s->retry-- == 0) {    /* another program may have it */
-        s->tone = gemu_tone_open("gemu-chip8", CHIP8_TONE_HZ);
-        s->retry = CHIP8_TIMER_HZ - 1;
-    }
-    if (on)
-        gemu_tone_play(s->tone, (unsigned)(s->cpu->sound * 1000UL / CHIP8_TIMER_HZ));
-    else if (s->sounding)
-        gemu_tone_stop(s->tone);
-    s->sounding = on;
+static void chip8_screen_update(void *ud, GemuBitmap *bmp, const GemuRect *clip) {
+    const Chip8Machine *s = ud;
+    memcpy(bmp->pix + clip->y0 * CHIP8_DISPLAY_W, s->cpu->vram + clip->y0 * CHIP8_DISPLAY_W,
+           (size_t)(clip->y1 - clip->y0) * CHIP8_DISPLAY_W);
 }
 
-/* Silent, and the sound card is free for other programs. */
-static void chip8_sound_off(Chip8Machine *s) {
-    gemu_tone_close(s->tone);
-    s->tone = NULL;
-    s->sounding = false;        /* a tone that's still on opens it again */
+static const GemuDeviceType chip8_board_type = {
+    .name = "chip8-board", .desc = "CHIP-8 board (the display, the keypad)",
+    .size = 0, .stateless = true,
+};
+
+static bool chip8_core_build(Chip8Machine *s) {
+    if (!(s->machine = gemu_machine_new("chip8"))) return false;
+    uint32_t hz = (uint32_t)s->cfg->cpu_hz * CHIP8_TIMER_HZ;
+    bool ok = (s->board = gemu_device_add(s->machine, &chip8_board_type, "board", NULL, NULL)) != NULL &&
+              (s->cpu_dev = gemu_device_add(s->machine, &gemu_chip8_type, "cpu", NULL, NULL)) != NULL &&
+              (s->timers = gemu_timer_new(s->cpu_dev, chip8_timers_tick, s)) != NULL &&
+              gemu_machine_init(s->machine);
+    if (ok) {
+        s->cpu = gemu_chip8(s->cpu_dev);
+        ok = gemu_chip8_exec(s->cpu_dev, hz) &&
+             (s->screen = gemu_screen_new(s->board, "screen")) != NULL &&
+             gemu_screen_set_size(s->screen, CHIP8_DISPLAY_W, CHIP8_DISPLAY_H);
+    }
+    if (ok) {
+        gemu_screen_set_update(s->screen, chip8_screen_update, s);
+        gemu_screen_set_palette(s->screen, s->pal, 2);
+        ok = gemu_machine_start(s->machine);
+    }
+    if (ok)
+        gemu_timer_start_clocks(s->timers, CHIP8_TIMER_HZ, 1, 1, 0);
+    else
+        gemu_err("gemu-chip8: core machine: %s\n", gemu_machine_error(s->machine)[0]
+                 ? gemu_machine_error(s->machine) : "a device couldn't be added");
+    return ok;
 }
 
 Chip8Machine *chip8_machine_create(const Chip8Config *cfg) {
@@ -131,14 +159,10 @@ Chip8Machine *chip8_machine_create(const Chip8Config *cfg) {
     s->cfg = cfg;
     s->pal[0] = cfg->bg_argb;
     s->pal[1] = cfg->fg_argb;
-    if (!(s->cpu = calloc(1, sizeof(*s->cpu)))) {
-        gemu_err("gemu-chip8: out of memory\n");
+    if (!chip8_core_build(s)) {
         chip8_machine_destroy(s);
         return NULL;
     }
-    gemu_tb_cache_init(&s->cpu->tb_cache, free);
-    s->cpu->PC = CHIP8_ROM_BASE;
-    s->cpu->rng = 0xDEADBEEFUL;
     s->cpu->draw_flag = true;
 
     memcpy(s->cpu->mem + CHIP8_FONT_BASE, chip8_font, CHIP8_FONT_BYTES);
@@ -178,9 +202,8 @@ static void chip8_machine_reset(Chip8Machine *m, const Chip8Config *cfg) {
 
 void chip8_machine_destroy(Chip8Machine *s) {
     if (!s) return;
-    chip8_sound_off(s);
-    if (s->cpu) gemu_tb_cache_flush(&s->cpu->tb_cache);
-    free(s->cpu);
+    gemu_beeper_off(&s->beeper);
+    if (s->machine) gemu_machine_free(s->machine);
     free(s);
 }
 
@@ -206,9 +229,9 @@ static void chip8_frame(Chip8Machine *s, uint32_t pressed) {
         c->wait_key = false;
         c->PC += 2;
     }
-    chip8_run(c, (unsigned)s->cfg->cpu_hz);
-    chip8_sound(s);
-    chip8_timers_tick(c);
+    /* to the timers' tick, exactly (1/60 s added up frame by frame would
+     * drift from it by rounding) */
+    gemu_machine_run_until(s->machine, gemu_timer_expires(s->timers));
 }
 
 /* ── Hex-keypad action table ─────────────────────────────────────────────── */
@@ -232,12 +255,12 @@ static const GemuActionDef chip8_actions[CHIP8_NUM_KEYS] = {
 
 /* ── Run loop ─────────────────────────────────────────────────────────────── */
 
-/* The display to the window if the program drew since the last time. */
+/* The board's screen to the window if the program drew since the last time. */
 static void chip8_present(Chip8Machine *s, GemuDisplay *display) {
     if (!s->cpu->draw_flag) return;
     s->cpu->draw_flag = false;
-    gemu_display_render_indexed(display, s->cpu->vram, s->pal, 1,
-                                CHIP8_DISPLAY_W, CHIP8_DISPLAY_H);
+    const GemuBitmap *b = gemu_screen_render(s->screen);
+    gemu_display_render_indexed(display, b->pix, b->pal, b->mask, b->width, b->height);
 }
 
 void chip8_machine_run(Chip8Machine *s, const Chip8Config *cfg) {
@@ -273,10 +296,10 @@ void chip8_machine_run(Chip8Machine *s, const Chip8Config *cfg) {
 
         /* Pace to the machine's time; paused, sleep until something happens. */
         if (!paused) {
-            gemu_pace_frame(&s->pace, CHIP8_TIMER_HZ);
+            gemu_machine_pace(s->machine, 0);
         } else {
-            gemu_pace_reset(&s->pace);
-            chip8_sound_off(s);
+            gemu_machine_pace_reset(s->machine);
+            gemu_beeper_off(&s->beeper);
             gemu_display_wait(display);
         }
     }

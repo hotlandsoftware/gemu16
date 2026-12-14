@@ -23,6 +23,7 @@ enum { ID_LIST = 100, ID_CLEAR, ID_DEFAULT, ID_CLOSE, ID_STATUS };   /* Set key 
 
 typedef struct {
     const GemuInputSet *set;
+    int   first, count;          /* its actions on this page: row i is first + i */
     HWND  hwnd, list, status, b_set;
     int   capturing;             /* the row whose key comes next, or -1 */
     bool  done;
@@ -30,8 +31,8 @@ typedef struct {
 
 static void set_row(InputDialog *d, int row, bool replace) {
     char key[64], text[128];
-    gemu_input_key(d->set, row, key, sizeof(key));
-    snprintf(text, sizeof(text), "%s\t%s", d->set->actions[row].name, key[0] ? key : "(none)");
+    gemu_input_key(d->set, d->first + row, key, sizeof(key));
+    snprintf(text, sizeof(text), "%s\t%s", d->set->actions[d->first + row].name, key[0] ? key : "(none)");
     if (replace) SendMessage(d->list, LB_DELETESTRING, row, 0L);
     SendMessage(d->list, LB_INSERTSTRING, row, (LPARAM)(LPSTR)text);
 }
@@ -50,15 +51,15 @@ static void start_capture(InputDialog *d) {
     d->capturing = row;
     SetWindowText(d->b_set, "Cancel");
     char msg[160];
-    snprintf(msg, sizeof(msg), "Press the key for %s...", d->set->actions[row].name);
+    snprintf(msg, sizeof(msg), "Press the key for %s...", d->set->actions[d->first + row].name);
     SetWindowText(d->status, msg);
     SetFocus(d->list);
 }
 
 static void bind(InputDialog *d, int row, const char *key) {
     char msg[160];
-    if (gemu_input_set_key(d->set, row, key))
-        snprintf(msg, sizeof(msg), "%s: %s", d->set->actions[row].name, key[0] ? key : "(none)");
+    if (gemu_input_set_key(d->set, d->first + row, key))
+        snprintf(msg, sizeof(msg), "%s: %s", d->set->actions[d->first + row].name, key[0] ? key : "(none)");
     else
         snprintf(msg, sizeof(msg), "GEMU.INI could not be written.");
     int top = (int)SendMessage(d->list, LB_GETTOPINDEX, 0, 0L);
@@ -93,7 +94,7 @@ LRESULT CALLBACK __export gemu_input_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPA
             return 0;
         case ID_DEFAULT:
             if (row >= 0) {
-                const char *key = d->set->actions[row].default_key;
+                const char *key = d->set->actions[d->first + row].default_key;
                 bind(d, row, key ? key : "");
             }
             return 0;
@@ -139,6 +140,7 @@ bool gemu_input_dialog_win16(HWND owner, const GemuInputSet *set, int page) {
     memset(&d, 0, sizeof(d));
     d.set = set;
     d.capturing = -1;
+    gemu_input_page_range(set, page, &d.first, &d.count);
 
     char label[64], what[80], title[160];
     gemu_input_page_label(set, page, label, sizeof(label));
@@ -185,7 +187,7 @@ bool gemu_input_dialog_win16(HWND owner, const GemuInputSet *set, int page) {
 
     int tab = KEY_COLUMN * 4;                 /* in quarters of a character */
     SendMessage(d.list, LB_SETTABSTOPS, 1, (LPARAM)(int FAR *)&tab);
-    for (int i = 0; i < set->n_actions; i++) set_row(&d, i, false);
+    for (int i = 0; i < d.count; i++) set_row(&d, i, false);
     SendMessage(d.list, LB_SETCURSEL, 0, 0L);
     SetWindowLong(d.hwnd, 0, (LONG)&d);
 

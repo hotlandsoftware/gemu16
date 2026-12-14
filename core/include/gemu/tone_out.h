@@ -10,6 +10,7 @@
  * when a half is made up of several buffers.  A stream through it is
  * either a fifth of a second late and more, or crackles.
  */
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef struct GemuToneOut GemuToneOut;

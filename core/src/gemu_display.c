@@ -36,13 +36,39 @@ void gemu_input_set_init(GemuInputSet *s, const GemuDisplayConfig *cfg) {
     s->actions = cfg->actions;
     s->n_actions = cfg->n_actions;
     s->ini_section = cfg->ini_section;
+    if (cfg->pages && cfg->n_pages > 0) {
+        s->pages = cfg->pages;
+        s->n_pages = cfg->n_pages;
+    }
 }
 
-int gemu_input_page_count(const GemuInputSet *s) { return s->n_actions && s->ini_section ? 1 : 0; }
+int gemu_input_page_count(const GemuInputSet *s) {
+    if (!s->n_actions || !s->ini_section) return 0;
+    return s->n_pages > 0 ? s->n_pages : 1;
+}
+
+static const char *input_page_name(const GemuInputSet *s, int page) {
+    return page < s->n_pages ? s->pages[page].name : s->ini_section;
+}
 
 void gemu_input_page_label(const GemuInputSet *s, int page, char *buf, size_t len) {
-    (void)page;
-    snprintf(buf, len, "%s", s->ini_section);
+    const char *name = input_page_name(s, page);
+    int nth = 1;
+    for (int p = 0; p < page; p++)
+        if (strcmp(input_page_name(s, p), name) == 0) nth++;
+    if (nth > 1) snprintf(buf, len, "%s (%d)", name, nth);
+    else         snprintf(buf, len, "%s", name);
+}
+
+/* Actions past the pages' counts belong to the last page. */
+void gemu_input_page_range(const GemuInputSet *s, int page, int *first, int *count) {
+    int start = 0;
+    for (int p = 0; p < page && p < s->n_pages; p++) start += s->pages[p].n_actions;
+    if (start > s->n_actions) start = s->n_actions;
+    int n = page >= s->n_pages - 1 ? s->n_actions - start : s->pages[page].n_actions;
+    if (start + n > s->n_actions) n = s->n_actions - start;
+    *first = start;
+    *count = n;
 }
 
 void gemu_input_key(const GemuInputSet *s, int i, char *buf, size_t len) {
@@ -127,6 +153,35 @@ uint32_t gemu_display_poll(GemuDisplay *d) {
         d->paused_title = d->paused;
     }
     return d->held;
+}
+
+void gemu_display_push_raw(GemuDisplay *d, uint8_t ch) {
+    int next = (d->raw_tail + 1) % GEMU_DISPLAY_RAW_QUEUE;
+    if (next == d->raw_head) return;         /* full: nobody reads them */
+    d->raw_queue[d->raw_tail] = ch;
+    d->raw_tail = next;
+}
+
+uint32_t gemu_display_pop_raw_key(GemuDisplay *d) {
+    if (d->raw_head == d->raw_tail) return 0;
+    uint8_t ch = d->raw_queue[d->raw_head];
+    d->raw_head = (d->raw_head + 1) % GEMU_DISPLAY_RAW_QUEUE;
+    return ch;
+}
+
+void gemu_display_set_input(GemuDisplay *d, const GemuDisplayConfig *cfg) {
+    if (d->do_set_input) d->do_set_input(d, cfg);
+    d->held = d->held_prev = d->last_pressed = 0;       /* the old actions' bits */
+}
+
+void gemu_display_add_media(GemuDisplay *d, const GemuMediaDevice *dev) {
+    if (d->n_media == GEMU_DISPLAY_MAX_MEDIA) return;
+    d->media[d->n_media++] = *dev;
+    if (d->n_media == 1 && d->ui_menus_changed) d->ui_menus_changed(d);    /* Blocks */
+}
+
+void gemu_display_add_input_port(GemuDisplay *d, const GemuInputPort *port) {
+    if (d->n_ports < GEMU_DISPLAY_MAX_PORTS) d->ports[d->n_ports++] = *port;
 }
 
 uint32_t gemu_display_last_pressed(const GemuDisplay *d) { return d->last_pressed; }

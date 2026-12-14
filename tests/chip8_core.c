@@ -8,6 +8,7 @@
  * every register and the instruction count.
  */
 #include "../hardware/machine/chip8/machine_chip8.c"
+#include "gemu/dev/state.h"
 #include <stdarg.h>
 
 /* ── The parts of GEMU it's built without ────────────────────────────────── */
@@ -28,8 +29,8 @@ bool     gemu_display_reset_requested(const GemuDisplay *d) { (void)d; return fa
 void     gemu_display_clear_flags(GemuDisplay *d) { (void)d; }
 bool     gemu_display_is_paused(const GemuDisplay *d) { (void)d; return false; }
 uint32_t gemu_host_ms(void) { return 0; }
-void     gemu_pace_frame(GemuPace *p, unsigned hz) { (void)p; (void)hz; }
-void     gemu_pace_reset(GemuPace *p) { (void)p; }
+void     gemu_sleep_ms(unsigned ms) { (void)ms; }
+void     gemu_exit(int code) { exit(code); }
 bool     gemu_path_has_ext(const char *path, const char *ext) {
     size_t n = strlen(path), e = strlen(ext);
     return n >= e && strcmp(path + n - e, ext) == 0;
@@ -137,6 +138,45 @@ static int play(const char *path, int cpf, int g) {
     return g;
 }
 
+/* The machine saved in the middle of the demo's script and loaded into
+ * another machine, which then goes on just as the first: timers, frames,
+ * keys, the blocks of a program it wasn't loaded with. */
+static void state_checks(void) {
+    Chip8Config c = config("DEMO.8o", CHIP8_DEFAULT_CPF_8O), d = config("CHIP8.CH8", CHIP8_DEFAULT_CPF_8O);
+    Chip8Machine *a = chip8_machine_create(&c), *b = chip8_machine_create(&d);
+    uint8_t *st;
+    size_t n;
+    CHECK(a && b);
+    for (int f = 0; f < 222; f++) {
+        uint32_t held, pressed;
+        keys_at(f, &held, &pressed);
+        chip8_set_keys(a, held);
+        chip8_frame(a, pressed);
+        if (f < 50) chip8_frame(b, 0);
+    }
+    CHECK(gemu_machine_save_state(a->machine, &st, &n));
+    CHECK(!gemu_machine_load_state(b->machine, st, n - 1));       /* cut off: refused */
+    CHECK(gemu_machine_load_state(b->machine, st, n));
+    CHECK(gemu_machine_time(a->machine) == gemu_machine_time(b->machine));
+    free(st);
+    for (int f = 222; f < 500; f++) {
+        char la[160], lb[160];
+        uint32_t held, pressed;
+        keys_at(f, &held, &pressed);
+        chip8_set_keys(a, held);
+        chip8_frame(a, pressed);
+        chip8_set_keys(b, held);
+        chip8_frame(b, pressed);
+        if (f % 20) continue;
+        report(a, f, la, sizeof la);
+        report(b, f, lb, sizeof lb);
+        CHECK(!strcmp(la, lb));
+        CHECK(!memcmp(gemu_screen_render(a->screen)->pix, b->cpu->vram, sizeof b->cpu->vram));
+    }
+    chip8_machine_destroy(a);
+    chip8_machine_destroy(b);
+}
+
 /* One instruction at 200h on a bare CPU. */
 static Chip8State *one(Chip8State *q, uint16_t op, bool shift, bool jump) {
     memset(q, 0, sizeof *q);
@@ -221,17 +261,17 @@ static void sound_checks(void) {
     CHECK(played == 60 && last_ms == 16 && stopped == 0);
     for (k = 0; k < 10; k++) chip8_frame(s, 0);
     CHECK(played == 60 && stopped == 1 && opened == 1);
-    chip8_sound_off(s);                       /* as a pause does */
+    gemu_beeper_off(&s->beeper);                       /* as a pause does */
     chip8_frame(s, 0);
     CHECK(closed == 1 && opened == 1 && stopped == 1);
     s->cpu->sound = 3;                        /* paused during a tone: it goes on after */
     chip8_frame(s, 0);
-    chip8_sound_off(s);
+    gemu_beeper_off(&s->beeper);
     chip8_frame(s, 0);
     CHECK(opened == 3 && closed == 2 && played == 62 && last_ms == 33);
     chip8_frame(s, 0); chip8_frame(s, 0);
     CHECK(stopped == 2);
-    chip8_sound_off(s);
+    gemu_beeper_off(&s->beeper);
     s->cpu->sound = 3;                        /* no card: a try a tone, and it runs on */
     card = false;
     for (k = 0; k < 4; k++) chip8_frame(s, 0);
@@ -288,9 +328,10 @@ int main(void) {
     CHECK(f && fwrite(standin, 1, sizeof standin, f) == sizeof standin);
     fclose(f);
     int g = play("CHIP8.CH8", CHIP8_DEFAULT_CPF, 0);
-    remove("CHIP8.CH8");
     g = play("DEMO.8o", CHIP8_DEFAULT_CPF_8O, g);
     CHECK(g == sizeof golden / sizeof golden[0]);
+    state_checks();
+    remove("CHIP8.CH8");
     quirk_checks();
     stray_checks();
     sound_checks();

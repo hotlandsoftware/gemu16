@@ -117,8 +117,6 @@ GemuTb   *chip8_translate_block(Chip8State *s, uint16_t pc);   /* NULL: PC out o
 void      chip8_execute_tb(Chip8State *s, GemuTb *tb);
 bool      chip8_exec_one(Chip8State *s);    /* one instruction, quietly; false if PC is out of memory */
 
-void      chip8_run(Chip8State *s, unsigned budget);   /* chip8_dev.c */
-
 /* machine.c */
 typedef struct Chip8Machine Chip8Machine;
 Chip8Machine *chip8_machine_create(const Chip8Config *cfg);
