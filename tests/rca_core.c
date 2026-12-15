@@ -143,6 +143,30 @@ static void core_checks(void) {
           !memcmp(p->vis->page_ram, page, sizeof page));
     rca_pecom32_destroy(p);
 
+    /* typed characters: the Pecom's key and its SHIFT/CAPS lines, and the
+     * host key that types it */
+    static const struct { char c; const char *key; int mode; const char *host; } typed[] = {
+        { 'a',  "a",      PECOM_TYPE_LOWER, "a" },      { 'P',  "p", PECOM_TYPE_UPPER, "p" },
+        { '7',  "7",      PECOM_TYPE_LOWER, "7" },      { ':',  ":", PECOM_TYPE_LOWER, ";" },
+        { '*',  ":",      PECOM_TYPE_SHIFT, "8" },      { '+',  ";", PECOM_TYPE_SHIFT, "=" },
+        { '-',  "=",      PECOM_TYPE_SHIFT, "-" },      { '"',  "2", PECOM_TYPE_SHIFT, "'" },
+        { '\'', "7",      PECOM_TYPE_SHIFT, "'" },      { '<',  ",", PECOM_TYPE_SHIFT, "," },
+        { '?',  "/",      PECOM_TYPE_SHIFT, "/" },      { ' ',  "Space", PECOM_TYPE_LOWER, "Space" },
+        { '\r', "Return", PECOM_TYPE_LOWER, "Return" }, { '\b', "End", PECOM_TYPE_LOWER, "Backspace" },
+    };
+    for (size_t i = 0; i < sizeof typed / sizeof typed[0]; i++) {
+        const char *key, *host;
+        int mode;
+        CHECK(pecom_typed((uint8_t)typed[i].c, &key, &mode, &host) && !strcmp(key, typed[i].key) &&
+              mode == typed[i].mode && !strcmp(host, typed[i].host));
+    }
+    {
+        const char *key, *host;
+        int mode;
+        CHECK(!pecom_typed('@', &key, &mode, &host) && !pecom_typed('[', &key, &mode, &host) &&
+              !pecom_typed(0x1B, &key, &mode, &host) && !pecom_typed(0xE9, &key, &mode, &host));
+    }
+
     RcaConfig dc = rca_config(RCA_MACHINE_DESTROYER, RCA_VGA_CDP1869);
     RcaDestroyerState *d = rca_destroyer_create(&dc);
     CHECK(d);
