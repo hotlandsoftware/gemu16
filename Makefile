@@ -15,7 +15,7 @@ DOSBOX  ?= dosbox-x
 
 WINC := $(WATCOM)/h;$(WATCOM)/h/win
 INCS := -i=core/include -i=core/src -i=cpu/chip8 -i=cpu/rca -i=vga/rca -i=hardware/rca \
-        -i=hardware/device
+        -i=hardware/device -i=hardware
 # -ml: far code and data; -2: any CPU Windows 3.1 runs on; -zWs: Windows
 # prologues, callbacks finding their data segment through SS
 CFLAGS := -zq -ml -2 -za99 -wx -we -wcd=303 -ox $(INCS)
@@ -24,10 +24,13 @@ DOSFLAGS := $(CFLAGS) -bt=dos
 
 RCA_SRCS := cpu/rca/cdp1802.c cpu/rca/cdp1802_dev.c vga/rca/cdp1861.c vga/rca/cdp1861_dev.c \
             vga/rca/cdp1869.c vga/rca/cdp1869_dev.c hardware/device/input/rca_keyboard.c \
-            hardware/device/storage/tape.c hardware/device/audio/tone.c
+            hardware/device/storage/tape.c hardware/device/audio/tone.c \
+            hardware/machine/rca/rca_common.c
 
 SRCS := src/main.c src/chip8_setup.c src/rca_setup.c $(RCA_SRCS) \
-        hardware/machine/rca/machine_vip.c \
+        hardware/machine/rca/machine_vip.c hardware/machine/rca/machine_studio2.c \
+        hardware/machine/rca/machine_pecom.c hardware/machine/rca/machine_destroyer.c \
+        hardware/romdb.c core/src/sha256.c \
         cpu/chip8/chip8_cpu.c cpu/chip8/chip8_dev.c cpu/chip8/octo.c \
         hardware/machine/chip8/machine_chip8.c \
         core/src/args.c core/src/beeper.c core/src/console_win16.c core/src/gemu_display.c \
@@ -51,8 +54,10 @@ TEST_SRCS := tests/chip8_core.c cpu/chip8/chip8_cpu.c cpu/chip8/chip8_dev.c \
 TEST_OBJS := $(TEST_SRCS:%.c=build/dos/%.obj)
 VIP_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/vip_core.c $(RCA_SRCS) core/src/beeper.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
+RCA_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/rca_core.c $(RCA_SRCS) core/src/beeper.c \
+                 core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 
-.PHONY: all check check-chip8 check-vip install clean
+.PHONY: all check check-chip8 check-vip check-rca install clean
 .DELETE_ON_ERROR:
 all: bin/GEMU.EXE
 
@@ -65,7 +70,11 @@ build/%.obj: %.c $(HDRS) Makefile
 MON_OBJS := $(patsubst %,build/core/src/%.obj,monitor monitor_cmds monitor_dev monitor_input \
                                               monitor_symbols monitor_win16 screendump)
 $(MON_OBJS): WINFLAGS += -zc -zt=32
-$(MON_TEST_SRCS:%.c=build/dos/%.obj) build/dos/tests/vip_core.obj build/dos/tests/chip8_core.obj: DOSFLAGS += -zc -zt=32
+# The same for the RCA machines' tables (the Pecom's keys, the ROM database)
+RCA_MACHINE_OBJS := $(patsubst %,build/hardware/machine/rca/machine_%.obj,studio2 pecom destroyer) \
+                    build/hardware/romdb.obj
+$(RCA_MACHINE_OBJS): WINFLAGS += -zc -zt=32
+$(MON_TEST_SRCS:%.c=build/dos/%.obj) build/dos/tests/vip_core.obj build/dos/tests/chip8_core.obj build/dos/tests/rca_core.obj: DOSFLAGS += -zc -zt=32
 
 build/dos/%.obj: %.c $(HDRS) Makefile
 	@mkdir -p $(dir $@)
@@ -74,6 +83,10 @@ build/dos/tests/chip8_core.obj: hardware/machine/chip8/machine_chip8.c tests/mon
                                  tests/chip8_monitor_script.inc tests/chip8_mon_golden.inc
 build/dos/tests/vip_core.obj: hardware/machine/rca/machine_vip.c tests/mon_stubs.inc tests/vip_script.inc tests/vip_golden.inc \
                                tests/vip_monitor_script.inc tests/vip_mon_golden.inc
+
+build/dos/tests/rca_core.obj: hardware/machine/rca/machine_studio2.c hardware/machine/rca/machine_pecom.c \
+                             hardware/machine/rca/machine_destroyer.c tests/mon_stubs.inc \
+                             tests/rca_script.inc tests/rca_standin.inc tests/rca_golden.inc
 
 build/gemu16.res: packaging/windows/gemu16.rc packaging/windows/gemu.ico
 	@mkdir -p build
@@ -109,11 +122,16 @@ build/dos/C8TEST.EXE: $(TEST_OBJS)
 build/dos/VIPTEST.EXE: $(VIP_TEST_OBJS)
 	$(OWBIN)/wlink op q sys dos name $@ op stack=8192 $(patsubst %,file %,$(VIP_TEST_OBJS))
 
-check: check-chip8 check-vip $(DEV_TESTS:%=check-%)
+build/dos/RCATEST.EXE: $(RCA_TEST_OBJS)
+	$(OWBIN)/wlink op q sys dos name $@ op stack=8192 $(patsubst %,file %,$(RCA_TEST_OBJS))
+
+check: check-chip8 check-vip check-rca $(DEV_TESTS:%=check-%)
 check-chip8: build/dos/C8TEST.EXE
 	tests/run_dos.sh $(DOSBOX) build/dos/C8TEST.EXE
 check-vip: build/dos/VIPTEST.EXE
 	tests/run_dos.sh $(DOSBOX) build/dos/VIPTEST.EXE
+check-rca: build/dos/RCATEST.EXE
+	tests/run_dos.sh $(DOSBOX) build/dos/RCATEST.EXE
 
 install: all
 	mkdir -p $(DESTDIR)

@@ -3,6 +3,7 @@
 #include "cdp1861.h"
 #include "cdp1869.h"
 #include "rca.h"
+#include "rca_common.h"
 #include "storage/tape.h"
 #include "gemu/dev/space.h"
 
@@ -21,6 +22,8 @@ typedef struct RcaVipState {
     struct GemuDisplay *display;   /* NULL before and after the run */
     struct GemuMonitor *monitor;
     uint8_t *mem;              /* VIP_MEM_SIZE: a segment */
+    RcaPages mem_pages;        /* it, in a save state */
+    RcaSound snd;              /* Q's 250 Hz tone */
 
     /* Compact cassette tape */
     VipTape  tape;

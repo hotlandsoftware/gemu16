@@ -202,6 +202,12 @@ static uint32_t w16_do_poll(GemuDisplay *d) {
     return bits;
 }
 
+static bool w16_do_is_key_held(GemuDisplay *d, const char *name) {
+    W16Backend *b = d->backend;
+    GemuKey kc = gemu_win16_key_from_name(name);
+    return kc && in_list(b->held, b->n_held, kc);
+}
+
 static void w16_do_set_title(GemuDisplay *d, const char *title) {
     W16Backend *b = d->backend;
     gemu_video_win16_set_title(b->video, title);
@@ -351,6 +357,7 @@ GemuDisplay *gemu_display_win16_create(const GemuDisplayConfig *cfg) {
     d->do_draw         = w16_do_draw;
     d->do_poll         = w16_do_poll;
     d->do_set_title    = w16_do_set_title;
+    d->do_is_key_held  = w16_do_is_key_held;
     d->do_destroy      = w16_do_destroy;
     d->ui_about        = w16_ui_about;
     d->ui_menus_changed = w16_ui_menus_changed;

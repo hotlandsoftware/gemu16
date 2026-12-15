@@ -8,12 +8,13 @@
 
 #define CONSOLE_CLASS "GemuConsole"
 #define OUT_MAX 16000
-#define ERR_MAX 1024
+#define ERR_BOX_MAX   1000        /* more, or more lines, goes in the output window */
+#define ERR_BOX_LINES 20
 
 static char *out_text;            /* with \r\n, as an edit control wants it */
 static unsigned out_len;
-static char err_text[ERR_MAX];
-static unsigned err_len;
+static char *err_text;            /* the same */
+static unsigned err_len, err_lines;
 static FILE *log_file;
 static void (*tap)(const char *s, bool err, void *ud);
 static void *tap_ud;
@@ -35,34 +36,38 @@ bool gemu_log_open(const char *path) {
     return log_file != NULL;
 }
 
+static char line[1600];           /* gemu_out's and gemu_err's: the stack is small */
+
+/* s onto *text, with \r\n; the number of lines it ended. */
+static unsigned append(char **text, unsigned *len, const char *s) {
+    unsigned n = 0;
+    if (!*text && !(*text = malloc(OUT_MAX))) return 0;
+    for (; *s && *len + 3 < OUT_MAX; s++) {
+        if (*s == '\n') { (*text)[(*len)++] = '\r'; n++; }
+        (*text)[(*len)++] = *s;
+    }
+    (*text)[*len] = 0;
+    return n;
+}
+
 void gemu_out(const char *fmt, ...) {
-    static char line[1600];       /* the stack is small */
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
     log_line(line);
     if (tap) { tap(line, false, tap_ud); return; }
-    if (!out_text && !(out_text = malloc(OUT_MAX))) return;
-    for (const char *p = line; *p && out_len + 3 < OUT_MAX; p++) {
-        if (*p == '\n') out_text[out_len++] = '\r';
-        out_text[out_len++] = *p;
-    }
-    out_text[out_len] = 0;
+    append(&out_text, &out_len, line);
 }
 
 void gemu_err(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(err_text + err_len, ERR_MAX - err_len, fmt, ap);
+    vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
-    log_line(err_text + err_len);
-    if (tap) {
-        tap(err_text + err_len, true, tap_ud);
-        err_text[err_len] = 0;
-        return;
-    }
-    err_len += (unsigned)strlen(err_text + err_len);
+    log_line(line);
+    if (tap) { tap(line, true, tap_ud); return; }
+    err_lines += append(&err_text, &err_len, line);
 }
 
 void gemu_log(const char *fmt, ...) {
@@ -121,7 +126,7 @@ static void show_output(void) {
                         0, 0, r.right, r.bottom, hwnd, (HMENU)1, gemu_win16_instance, NULL);
     if (edit) {
         SendMessage(edit, WM_SETFONT, (WPARAM)GetStockObject(ANSI_FIXED_FONT), 0L);
-        SetWindowText(edit, out_text);
+        SetWindowText(edit, out_text ? out_text : "");
     }
     ShowWindow(hwnd, SW_SHOWNORMAL);
     UpdateWindow(hwnd);
@@ -138,13 +143,24 @@ static void show_output(void) {
 }
 
 void gemu_console_show(void) {
-    if (err_len) {
+    if (err_len && err_len <= ERR_BOX_MAX && err_lines <= ERR_BOX_LINES) {
         MessageBox(NULL, err_text, "GEMU", MB_OK | MB_ICONEXCLAMATION | MB_TASKMODAL);
-        err_len = 0;
-        err_text[0] = 0;
+    } else if (err_len) {         /* (a terminal's worth: the errors, then what was printed) */
+        char *both = err_text;
+        unsigned len = err_len;
+        err_text = NULL;
+        for (unsigned i = 0; i < out_len && len + 1 < OUT_MAX; i++) both[len++] = out_text[i];
+        both[len] = 0;
+        free(out_text);
+        out_text = both;
+        out_len = len;
+        show_output();
     } else if (out_len) {
         show_output();
     }
+    free(err_text);
+    err_text = NULL;
+    err_len = err_lines = 0;
     free(out_text);
     out_text = NULL;
     out_len = 0;

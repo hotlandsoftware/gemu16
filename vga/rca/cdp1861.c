@@ -4,12 +4,17 @@
 #define PER_LINE CDP1861_MCYCLES_PER_LINE
 #define AT(line, mc) ((line) * PER_LINE + (mc))
 
-void cdp1861_init(Cdp1861 *vdc) { memset(vdc, 0, sizeof(*vdc)); }
+void cdp1861_init(Cdp1861 *vdc) {
+    memset(vdc, 0, sizeof(*vdc));
+    vdc->lines_total = CDP1861_LINES_TOTAL;     /* default: NTSC */
+}
 
 void cdp1861_reset(Cdp1861 *vdc) {
-    bool wiring = vdc->int_with_display;
-    cdp1861_init(vdc);
-    vdc->int_with_display = wiring;
+    vdc->line_counter = 0;
+    vdc->mcycle       = 0;
+    vdc->display_addr = 0;
+    vdc->display_on   = false;
+    vdc->int_fired    = false;
 }
 
 static void advance(Cdp1861 *vdc, unsigned n) {
@@ -17,7 +22,7 @@ static void advance(Cdp1861 *vdc, unsigned n) {
     if (n >= PER_LINE) {
         vdc->line_counter += n / PER_LINE;
         n %= PER_LINE;
-        if (vdc->line_counter >= CDP1861_LINES_TOTAL) vdc->line_counter -= CDP1861_LINES_TOTAL;
+        if (vdc->line_counter >= vdc->lines_total) vdc->line_counter -= vdc->lines_total;
     }
     vdc->mcycle = (uint8_t)n;
 }
@@ -60,12 +65,10 @@ static void sync(Cdp1861 *vdc, Cdp1802 *cpu) {
 
 /* How many of the next cycles' sync()s would do nothing but count. */
 static unsigned quiet(const Cdp1861 *vdc) {
-    static const unsigned edges[] = {
-        AT(60, 0), AT(62, 2), AT(64, 0), AT(188, 0), AT(192, 0),
-        AT(CDP1861_LINES_TOTAL + 60, 0) };
+    static const unsigned edges[] = { AT(60, 0), AT(62, 2), AT(64, 0), AT(188, 0), AT(192, 0) };
     unsigned lc = vdc->line_counter, mc = vdc->mcycle, now = AT(lc, mc), i = 0;
-    while (edges[i] < now) i++;
-    unsigned n = edges[i] - now;
+    while (i < 5 && edges[i] < now) i++;
+    unsigned n = (i < 5 ? edges[i] : AT(vdc->lines_total + 60u, 0)) - now;
     if (vdc->display_on && vdc->int_fired && lc >= CDP1861_FIRST_LINE && lc <= CDP1861_LAST_LINE) {
         unsigned m = mc <= 4 ? 4 - mc : PER_LINE + 4 - mc;          /* the next DMA */
         if (m < n) n = m;

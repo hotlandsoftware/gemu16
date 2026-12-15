@@ -25,8 +25,21 @@ typedef struct {
 } MachineEntry;
 
 static const MachineEntry MACHINES[] = {
-    { "chip8", chip8_setup, "Generic CHIP-8 interpreter" },
-    { "vip",   rca_setup,   "RCA COSMAC VIP (1977)" },
+    { "altair2", rca_setup, "Cidelsa Altair II (1981)" },
+    { "apollo80", rca_setup, "Academy Apollo 80 (1978) [working]" },
+    { "chip8", chip8_setup, "Generic CHIP-8 interpreter [working]" },
+    { "cm1200", rca_setup, "Conic M-1200 (1978) (alias for studio2)" },
+    { "destroyer", rca_setup, "Cidelsa Destroyer (1981)" },
+    { "mpt02", rca_setup, "Victory MPT-02 (1978) (alias for studio2)" },
+    { "mpt02j", rca_setup, "Hanimex MPT-02 (1978) (alias for studio2)" },
+    { "mtc9016", rca_setup, "Mustang 9016 (1978) (alias for studio2)" },
+    { "pecom32", rca_setup, "Pecom 32 (1985)" },
+    { "pecom64", rca_setup, "Pecom 64 (1985) (alias for pecom32)" },
+    { "rca", rca_setup, "Generic RCA COSMAC machine (flat 64 KB) [preliminary]" },
+    { "sm1200", rca_setup, "Sheen M1200 (1978) (alias for studio2)" },
+    { "studio2", rca_setup, "RCA Studio II (1977)" },
+    { "vip", rca_setup, "RCA COSMAC VIP (1977)" },
+    { "visicom", rca_setup, "Visicom COM-100 (1978) (alias for studio2) [working]" },
 };
 
 #define N_MACHINES ((int)(sizeof MACHINES / sizeof *MACHINES))

@@ -380,7 +380,17 @@ static unsigned dma(Cdp1802 *c, unsigned n) {
     if (n > c->dma_count) n = c->dma_count;
     if (c->R[0] && n > 0u - c->R[0]) n = 0u - c->R[0];    /* to the end of memory */
     c->cycle_count += n;
-    if (c->dma_out) c->dma_out(c->mem + c->R[0], n, c->dma_ud);
+    if (c->dma_out && c->mem_read) {          /* through the machine's bus */
+        uint8_t buf[16];
+        for (unsigned i = 0; i < n; ) {
+            unsigned k = 0;
+            for (; k < sizeof buf && i + k < n; k++) buf[k] = mr(c, (uint16_t)(c->R[0] + i + k));
+            c->dma_out(buf, k, c->dma_ud);
+            i += k;
+        }
+    } else if (c->dma_out) {
+        c->dma_out(c->mem + c->R[0], n, c->dma_ud);
+    }
     c->R[0] += n;
     c->dma_count -= n;
     if (!c->dma_count)

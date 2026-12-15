@@ -195,6 +195,10 @@ void gemu_display_wait(GemuDisplay *d) {
     WaitMessage();
 }
 
+bool gemu_display_is_key_held(GemuDisplay *d, const char *name) {
+    return d && d->do_is_key_held && d->do_is_key_held(d, name);
+}
+
 bool gemu_display_should_quit(const GemuDisplay *d) { return d->quit; }
 bool gemu_display_reset_requested(const GemuDisplay *d) { return d->reset; }
 void gemu_display_clear_flags(GemuDisplay *d) { d->quit = d->reset = false; }

@@ -1,4 +1,8 @@
 #include "vip.h"
+#include "destroyer.h"
+#include "studio2.h"
+#include "pecom.h"
+#include "romdb.h"
 #include "input/rca_keyboard.h"
 #include "gemu/gemu.h"
 #include "gemu/args.h"
@@ -6,18 +10,58 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+
+/* GEMU's data/machine/rca XML files: what each machine is, and its defaults. */
+typedef struct {
+    const char *name;
+    const char *canonical;
+    const char *vga;
+    const char *soundhw;
+    const char *tv;
+} MachineDef;
+
+static const MachineDef machine_defs[] = {
+    { "altair2",   "destroyer", "cdp1869", "pcspk", "pal"  },
+    { "apollo80",  "studio2",   "cdp1861", "pcspk", "pal"  },
+    { "cm1200",    "studio2",   "cdp1861", "pcspk", "pal"  },
+    { "destroyer", "destroyer", "cdp1869", "pcspk", "pal"  },
+    { "mpt02",     "studio2",   "cdp1861", "pcspk", "pal"  },
+    { "mpt02j",    "studio2",   "cdp1861", "pcspk", "pal"  },
+    { "mtc9016",   "studio2",   "cdp1861", "pcspk", "pal"  },
+    { "pecom32",   "pecom32",   "cdp1869", "pcspk", "pal"  },
+    { "pecom64",   "pecom32",   "cdp1869", "pcspk", "pal"  },
+    { "rca",       "rca",       NULL,      NULL,    "ntsc" },
+    { "sm1200",    "studio2",   "cdp1861", "pcspk", "pal"  },
+    { "studio2",   "studio2",   "cdp1861", "pcspk", "ntsc" },
+    { "vip",       "vip",       "cdp1861", "pcspk", "ntsc" },
+    { "visicom",   "studio2",   "cdp1861", "pcspk", "ntsc" },
+};
 
 /* ── Device registry ─────────────────────────────────────────────────────── */
 
 static const GemuDevDesc machines[] = {
-    {"vip", "RCA COSMAC VIP (1977)"},
+    { "altair2", "Cidelsa Altair II (1981)" },
+    { "apollo80", "Academy Apollo 80 (1978) [working]" },
+    { "cm1200", "Conic M-1200 (1978) (alias for studio2)" },
+    { "destroyer", "Cidelsa Destroyer (1981)" },
+    { "mpt02", "Victory MPT-02 (1978) (alias for studio2)" },
+    { "mpt02j", "Hanimex MPT-02 (1978) (alias for studio2)" },
+    { "mtc9016", "Mustang 9016 (1978) (alias for studio2)" },
+    { "pecom32", "Pecom 32 (1985)" },
+    { "pecom64", "Pecom 64 (1985) (alias for pecom32)" },
+    { "rca", "Generic RCA COSMAC machine (flat 64 KB) [preliminary]" },
+    { "sm1200", "Sheen M1200 (1978) (alias for studio2)" },
+    { "studio2", "RCA Studio II (1977)" },
+    { "vip", "RCA COSMAC VIP (1977)" },
+    { "visicom", "Visicom COM-100 (1978) (alias for studio2) [working]" },
 };
 static const GemuDevDesc cpus[] = {
     {"cdp1802", "RCA CDP1802 COSMAC"},
 };
 static const GemuDevDesc vgas[] = {
-    {"cdp1861", "RCA CDP1861 Pixie (64x128 px, DMA-driven, NTSC 60 Hz)"},
-    {"cdp1869", "RCA CDP1869/1870 VIS (tile-based colour display, PAL/NTSC)"},
+    {"cdp1861", "RCA CDP1861 Pixie (64x128 px, DMA-driven, NTSC 60 Hz) [working]"},
+    {"cdp1869", "RCA CDP1869/1870 VIS (tile-based colour display, PAL/NTSC) [working]"},
 };
 static const GemuDevDesc soundhws[] = {
     {"pcspk", "Standard PC speaker / one-bit loudspeaker"},
@@ -48,13 +92,15 @@ static const GemuArgsDef def = {
         "  -soundhw NAME    Sound hardware     (use -soundhw ? to list)\n"
         "  -tape FILE       Insert a cassette tape (raw binary, loaded at 0x0000)\n"
         "  -tape ADDR:FILE  Insert a cassette tape at the given load address\n"
+        "  -cartridge FILE  Insert a cartridge (Studio II; raw binary or ST2 format)\n"
         "ADDR is decimal, or hexadecimal after 0x.  One letter before a colon is\n"
         "a drive: C:\\VIP\\GAME.BIN, 0x0200:C:\\VIP\\GAME.BIN.\n"
         "\nExample commands:\n"
         "  GEMU -M vip -device vip-keypad -rom GAME.BIN\n"
         "  GEMU -M vip -vga cdp1869 -rom FPBCOLOR.BIN\n"
         "  GEMU -M vip -device keypad -rom 0x8000:MONITOR.ROM -rom 0x0000:CHIP8.BIN\n"
-        "       -rom 0x0200:GAME.CH8   (with nothing at 0x0000: the monitor)\n",
+        "       -rom 0x0200:GAME.CH8   (with nothing at 0x0000: the monitor)\n"
+        "  GEMU -M studio2 -rom C:\\ROMS\\STUDIO2 -cartridge GAME.ST2\n",
 };
 
 /* ── ROM load helper ─────────────────────────────────────────────────────── */
@@ -72,17 +118,18 @@ static bool add_rom(RcaConfig *cfg, uint32_t addr, const char *path) {
 
 /* A program that starts by loading its own page into a register's high
  * byte (LDI page, PHI Rn) says where it belongs. */
-static void infer_rom_addr(const char *path, uint32_t *addr) {
+static bool infer_rom_addr(const char *path, uint32_t *addr) {
     uint8_t header[3];
     FILE *f = fopen(path, "rb");
     if (!f) {
         gemu_err("gemu: failed to open '%s'\n", path);
-        return;
+        return false;
     }
-    if (fread(header, 1, sizeof(header), f) == sizeof(header) &&
-        header[0] == 0xF8 && header[2] >= 0xB0 && header[2] <= 0xBF)
-        *addr = (uint32_t)header[1] << 8;
+    bool ok = fread(header, 1, sizeof(header), f) == sizeof(header) &&
+              header[0] == 0xF8 && header[2] >= 0xB0 && header[2] <= 0xBF;
+    if (ok) *addr = (uint32_t)header[1] << 8;
     fclose(f);
+    return ok;
 }
 
 static bool parse_rom_arg(RcaConfig *cfg, const char *arg) {
@@ -90,7 +137,9 @@ static bool parse_rom_arg(RcaConfig *cfg, const char *arg) {
     const char *path;
     int r = gemu_parse_addr_arg("gemu", arg, &addr, &path);
     if (r < 0) return false;
-    if (r == 0) infer_rom_addr(arg, &addr);
+    /* (Destroyer: its 2 KB ROMs one after the other) */
+    if (r == 0 && !infer_rom_addr(arg, &addr) && cfg->machine == RCA_MACHINE_DESTROYER)
+        addr = (uint32_t)cfg->n_roms * 0x0800u;
     return add_rom(cfg, addr, path);
 }
 
@@ -98,6 +147,28 @@ static bool parse_soundhw(const char *name, RcaSoundHwType *out) {
     if (strcmp(name, "pcspk") == 0) { *out = RCA_SOUND_PCSPK; return true; }
     if (strcmp(name, "none")  == 0) { *out = RCA_SOUND_NONE;  return true; }
     return false;
+}
+
+/* -rom DIR: the ROMs the database knows for the machine. */
+static bool romdb_add_rca(const char *path, const char *region, uint32_t addr, void *ud) {
+    RcaConfig *cfg = ud;
+    (void)region;
+    if (cfg->n_roms >= RCA_MAX_ROM_LOADS) {
+        gemu_err("gemu: too many ROMs (max %d)\n", RCA_MAX_ROM_LOADS);
+        return false;
+    }
+    char *p = malloc(strlen(path) + 1);
+    if (!p) return false;
+    strcpy(p, path);
+    cfg->roms[cfg->n_roms].path = p;
+    cfg->roms[cfg->n_roms].addr = addr;
+    cfg->n_roms++;
+    return true;
+}
+
+static bool is_dir(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
 static bool is_help(const char *v) {
@@ -108,14 +179,14 @@ static bool is_help(const char *v) {
 
 int rca_setup(int argc, char *argv[]) {
     static const char *const with_value[] = {
-        "-rom", "-load-addr", "-start", "-device", "-soundhw", "-tape" };
+        "-rom", "-load-addr", "-start", "-device", "-soundhw", "-tape", "-mode", "-cartridge" };
     static RcaConfig cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.machine  = RCA_MACHINE_COSMAC_VIP;
     cfg.cpu      = RCA_CPU_CDP1802;
     cfg.vga      = RCA_VGA_CDP1861;
     cfg.keyboard = RCA_KEYBOARD_VP601;
-    cfg.sound_hw = RCA_SOUND_PCSPK;
+    cfg.sound_hw = RCA_SOUND_NONE;
 
     GemuArgs args;
     memset(&args, 0, sizeof(args));
@@ -129,7 +200,23 @@ int rca_setup(int argc, char *argv[]) {
         gemu_err("gemu: -M machine feature options are not supported for RCA machines\n");
         return 1;
     }
-    if (args.vga && strcmp(args.vga, "cdp1869") == 0) cfg.vga = RCA_VGA_CDP1869;
+    const char *alias = args.machine ? args.machine : "studio2";
+    for (int i = 0; i < COUNT(machine_defs); i++) {
+        const MachineDef *md = &machine_defs[i];
+        if (strcmp(alias, md->name) != 0) continue;
+        if      (strcmp(md->canonical, "rca")       == 0) cfg.machine = RCA_MACHINE_GENERIC;
+        else if (strcmp(md->canonical, "vip")       == 0) cfg.machine = RCA_MACHINE_COSMAC_VIP;
+        else if (strcmp(md->canonical, "studio2")   == 0) cfg.machine = RCA_MACHINE_STUDIO2;
+        else if (strcmp(md->canonical, "destroyer") == 0) cfg.machine = RCA_MACHINE_DESTROYER;
+        else if (strcmp(md->canonical, "pecom32")   == 0) cfg.machine = RCA_MACHINE_PECOM32;
+        cfg.tv_mode = strcmp(md->tv, "pal") == 0 ? RCA_TV_PAL : RCA_TV_NTSC;
+        if (md->vga) cfg.vga = strcmp(md->vga, "cdp1869") == 0 ? RCA_VGA_CDP1869 : RCA_VGA_CDP1861;
+        if (md->soundhw) parse_soundhw(md->soundhw, &cfg.sound_hw);
+        break;
+    }
+    if (args.vga) cfg.vga = strcmp(args.vga, "cdp1869") == 0 ? RCA_VGA_CDP1869 : RCA_VGA_CDP1861;
+    if (cfg.machine == RCA_MACHINE_DESTROYER)
+        cfg.keyboard = RCA_KEYBOARD_NONE;
 
     uint32_t positional_addr = 0x0000;
     for (int i = 0; i < nrem; i++) {
@@ -144,12 +231,28 @@ int rca_setup(int argc, char *argv[]) {
             return 1;
         }
         if (strcmp(a, "-rom") == 0) {
-            if (!parse_rom_arg(&cfg, v)) return 1;
+            if (is_dir(v) || romdb_is_zip(v)) {
+                int n = romdb_load_dir(v, alias, romdb_add_rca, &cfg);
+                if (n < 0) return 1;
+                if (n == 0) {
+                    gemu_err("gemu: no known ROMs found in '%s' for machine '%s'\n", v, alias);
+                    romdb_print_needed(alias);
+                    return 1;
+                }
+            } else if (!parse_rom_arg(&cfg, v)) {
+                return 1;
+            }
         } else if (strcmp(a, "-load-addr") == 0) {
             positional_addr = strtoul(v, NULL, 0);
         } else if (strcmp(a, "-start") == 0) {
             cfg.start_addr = (uint16_t)strtoul(v, NULL, 0);
             cfg.has_start_addr = true;
+        } else if (strcmp(a, "-mode") == 0) {
+            if      (strcmp(v, "pal")  == 0) cfg.tv_mode = RCA_TV_PAL;
+            else if (strcmp(v, "ntsc") == 0) cfg.tv_mode = RCA_TV_NTSC;
+            else { gemu_err("gemu: unknown mode '%s' (pal|ntsc)\n", v); return 1; }
+        } else if (strcmp(a, "-cartridge") == 0) {
+            cfg.cartridge_path = v;
         } else if (strcmp(a, "-device") == 0) {
             if (is_help(v)) {
                 gemu_print_table("Available devices", devices, COUNT(devices));
@@ -166,6 +269,10 @@ int rca_setup(int argc, char *argv[]) {
             else if (strcmp(v, "keyboard")   == 0) kb = RCA_KEYBOARD_GENERIC;
             else {
                 gemu_err("gemu: unknown device '%s' (try -device ?)\n", v);
+                return 1;
+            }
+            if (cfg.machine != RCA_MACHINE_COSMAC_VIP) {
+                gemu_err("gemu: keyboard devices are only supported by vip\n");
                 return 1;
             }
             rca_device_attach(&cfg, kb);
@@ -191,14 +298,35 @@ int rca_setup(int argc, char *argv[]) {
     cfg.display_type  = args.display_type;
     cfg.no_shutdown   = args.no_shutdown;
     cfg.display_scale = args.display_scale;
-    if (cfg.n_roms == 0) {
-        gemu_err("gemu: no ROMs provided for 'vip' (-rom [ADDR:]FILE)\n");
+    if (cfg.n_roms == 0 && cfg.machine != RCA_MACHINE_GENERIC) {
+        romdb_print_needed(alias);
+        return 1;
+    }
+    if (cfg.machine == RCA_MACHINE_GENERIC) {
+        gemu_err("gemu: rca generic machine not yet implemented\n");
         return 1;
     }
 
-    RcaVipState *s = rca_vip_create(&cfg);
-    if (!s) return 1;
-    rca_machine_run(s);
-    rca_vip_destroy(s);
+    if (cfg.machine == RCA_MACHINE_PECOM32) {
+        RcaPecom32State *s = rca_pecom32_create(&cfg);
+        if (!s) return 1;
+        rca_pecom32_run(s, &cfg);
+        rca_pecom32_destroy(s);
+    } else if (cfg.machine == RCA_MACHINE_DESTROYER) {
+        RcaDestroyerState *s = rca_destroyer_create(&cfg);
+        if (!s) return 1;
+        rca_destroyer_run(s, &cfg);
+        rca_destroyer_destroy(s);
+    } else if (cfg.machine == RCA_MACHINE_STUDIO2) {
+        RcaStudio2State *s = rca_studio2_create(&cfg);
+        if (!s) return 1;
+        rca_studio2_run(s, &cfg);
+        rca_studio2_destroy(s);
+    } else {
+        RcaVipState *s = rca_vip_create(&cfg);
+        if (!s) return 1;
+        rca_machine_run(s);
+        rca_vip_destroy(s);
+    }
     return 0;
 }

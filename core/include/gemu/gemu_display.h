@@ -77,6 +77,9 @@ bool         gemu_display_is_paused(const GemuDisplay *d);
  * Del 7Fh), for machines with a keyboard that has them; 0 when there are no
  * more. */
 uint32_t     gemu_display_pop_raw_key(GemuDisplay *d);
+/* A key held now (or down since the last poll), by its SDL name: "a",
+ * "Return", "Left Shift" - for machines that read the keyboard itself. */
+bool         gemu_display_is_key_held(GemuDisplay *d, const char *name);
 
 /* ── The monitor ─────────────────────────────────────────────────────────────
  * The machine's monitor (gemu/monitor.h): its drives and input ports are

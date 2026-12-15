@@ -50,6 +50,7 @@ struct GemuDisplay {
     void     (*do_draw)     (struct GemuDisplay *);   /* what's been taken in since the last */
     uint32_t (*do_poll)     (struct GemuDisplay *);   /* returns new held mask */
     void     (*do_set_title)(struct GemuDisplay *, const char *);
+    bool     (*do_is_key_held)(struct GemuDisplay *, const char *name);
     void     (*do_destroy)  (struct GemuDisplay *);
     void      *backend;
 };

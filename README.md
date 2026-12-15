@@ -16,8 +16,17 @@ make install    # to ~/dosbox-x/GEMU16 (C:\GEMU16 there); DESTDIR=... for elsewh
 - `chip8`: generic CHIP-8 interpreter. `GEMU -M chip8 -rom DEMO.8O`
 - `vip`: RCA COSMAC VIP (1977), with the VP-590's colour as `-vga cdp1869`.
   `GEMU -M vip -device vip-keypad -rom VIPDEMO.BIN`
+- `studio2`: RCA Studio II (1977), and its clones `apollo80`, `cm1200`,
+  `mpt02`, `mpt02j`, `mtc9016`, `sm1200` and `visicom`.
+  `GEMU -M studio2 -rom C:\ROMS\STUDIO2 -cartridge GAME.ST2`
+- `pecom32`: Pecom 32 (1985), and `pecom64`. `GEMU -M pecom64 -rom C:\ROMS\PECOM64`
+- `destroyer`: Cidelsa Destroyer (1981), and `altair2`. `GEMU -M destroyer -rom C:\ROMS\DESTRYER`
+- `rca`: GEMU's generic COSMAC machine, not yet implemented there either.
 
-`GEMU -M <machine> -h` lists a machine's options.
+`-rom DIR` finds a machine's ROMs in a directory by their contents (names don't
+matter; no zip files); with no ROMs, GEMU lists the ones it knows. `-mode pal`
+or `-mode ntsc` sets the TV standard. `GEMU -M <machine> -h` lists a machine's
+options.
 
 ## Monitor
 GEMU's monitor, in a window: Ctrl+Alt+2 opens it, `help` lists the commands

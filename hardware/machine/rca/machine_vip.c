@@ -4,7 +4,6 @@
 #include "cdp1869_dev.h"
 #include "input/rca_keyboard.h"
 #include "audio/tone.h"
-#include "gemu/beeper.h"
 #include "gemu/console.h"
 #include "gemu/dev/device.h"
 #include "gemu/dev/scheduler.h"
@@ -40,23 +39,13 @@
 typedef struct RcaVipCore {
     GemuMachine   *machine;
     GemuDevice    *board, *cpu, *vdc, *vis, *tone;
-    FILE          *wav;         /* wavcapture: GEMU's mixer, a frame at a time */
-    uint32_t       wav_samples;
-    uint64_t       mix_pos;     /* the next sample to mix */
-    bool           mix_synced;
     GemuSpace     *bus;
     GemuSpaceCache cache;
     GemuScreen    *screen;
-
-    GemuBeeper     beeper;
-    uint32_t       q_since;     /* the cycle Q went on, or the frame's first */
-    unsigned       q_cycles;    /* Q was on for in this frame, before that */
-    unsigned       tone_ms;     /* what's left of the tone's first length */
 } RcaVipCore;
 
 #define VIP_MCYCLE_HZ CDP1802_MCYCLES_PER_SEC
 #define VIP_TONE_HZ   250
-#define VIP_TONE_MS   1000u
 
 static const uint32_t vip_vdc_palette[2] = { 0xFF100080UL, 0xFFFFFFFFUL };
 static const uint32_t vip_vis_palette[8] = {
@@ -93,15 +82,8 @@ static void vip_dma_out(const uint8_t *data, unsigned n, void *ud) {
 /* Q: the beeper's gate. */
 static void vip_q_out(uint8_t q, void *ud) {
     RcaVipState *s = ud;
-    RcaVipCore  *c = s->core;
-    uint32_t now = s->cpu->cycle_count;
-    if (q && !c->q_since) c->q_since = now ? now : 1;
-    if (!q && c->q_since) {
-        c->q_cycles += (unsigned)(now - c->q_since);
-        c->q_since = 0;
-    }
     if (s->vis) s->vis->q = q & 1u;
-    if (c->tone) gemu_tone_set_gate(c->tone, q != 0);
+    rca_sound_gate(&s->snd, q != 0);
 }
 
 /* EF2 the front panel, EF3 the tape or the VP-601's data-ready, EF4 a key;
@@ -344,8 +326,7 @@ static void vip_board_describe(GemuDevice *d, char *buf, size_t len) {
 static void vip_board_post_load(GemuDevice *d) {
     RcaVipState *s = *(RcaVipState **)d->priv;
     vip_map(s);
-    s->core->mix_synced = true;
-    s->core->mix_pos = gemu_cycles_in((uint32_t)GEMU_TONE_RATE, gemu_now(d->machine));
+    rca_sound_post_load(&s->snd);
 }
 
 static const GemuDeviceType vip_board_type = {
@@ -354,46 +335,11 @@ static const GemuDeviceType vip_board_type = {
     .post_load = vip_board_post_load,
 };
 
-/* The memory in a save state: the pages that aren't all zero (a whole state
- * has to fit a segment, and most programs use a few KB). */
-static bool page_used(const uint8_t *p) {
-    for (unsigned i = 0; i < 256; i++)
-        if (p[i]) return true;
-    return false;
-}
-static void mem_save(void *ud, GemuStateWriter *w) {
-    const uint8_t *mem = ((RcaVipState *)ud)->mem;
-    uint8_t map[32];
-    memset(map, 0, sizeof map);
-    for (unsigned p = 0; p < 256; p++)
-        if (page_used(mem + (p << 8))) map[p >> 3] |= 1u << (p & 7);
-    gemu_state_write(w, map, sizeof map);
-    for (unsigned p = 0; p < 256; p++)
-        if (map[p >> 3] >> (p & 7) & 1) gemu_state_write(w, mem + (p << 8), 256);
-}
-static bool mem_check(void *ud, GemuStateReader *r) {
-    uint8_t map[32];
-    uint32_t n = 0;
-    (void)ud;
-    if (!gemu_state_read(r, map, sizeof map)) return false;
-    for (unsigned p = 0; p < 256; p++) n += map[p >> 3] >> (p & 7) & 1;
-    return gemu_state_left(r) == n * 256;
-}
-static bool mem_load(void *ud, GemuStateReader *r) {
-    uint8_t *mem = ((RcaVipState *)ud)->mem, map[32];
-    if (!gemu_state_read(r, map, sizeof map)) return false;
-    for (unsigned p = 0; p < 256; p++) {
-        if (!(map[p >> 3] >> (p & 7) & 1)) memset(mem + (p << 8), 0, 256);
-        else if (!gemu_state_read(r, mem + (p << 8), 256)) return false;
-    }
-    return true;
-}
-
 /* The board's state: the memory, the CDP1861's frame, the pending ASCII
  * key, the tape's position.  Not saved: the host's keys (keys, key_down,
  * ef2_down: set from the input each frame), the tape's bytes (media). */
 static bool vip_board_state(RcaVipState *s, GemuDevice *d) {
-    return gemu_state_add_custom(d, "mem", mem_save, mem_check, mem_load, s) &&
+    return rca_state_pages(d, "mem", &s->mem_pages) &&
            GEMU_STATE_MEMBER(d, "", s, vram) &&
            GEMU_STATE_MEMBER(d, "", s, ascii_key) &&
            (!s->real_wiring || (GEMU_STATE_MEMBER(d, "", s, boot) &&
@@ -441,6 +387,7 @@ static bool vip_core_build(RcaVipState *s) {
         s->cpu = gemu_cdp1802(c->cpu);
         s->vdc = c->vdc ? gemu_cdp1861(c->vdc) : NULL;
         s->vis = c->vis ? gemu_cdp1869(c->vis) : NULL;
+        rca_sound_init(&s->snd, c->machine, c->tone, s->cpu, VIP_TONE_HZ);
         Cdp1802 *cpu = s->cpu;
         cpu->mem      = s->mem;
         cpu->q_out    = vip_q_out;
@@ -558,82 +505,6 @@ static void vip_media_status_tape(void *ud, char *buf, size_t buf_len) {
         snprintf(buf, buf_len, "empty");
 }
 
-/* wavcapture: what GEMU's mixer records, 44.1 kHz mono - the tone's
- * stream, or silence without one - written at the end of each frame. */
-static void vip_put32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
-}
-
-static bool vip_wav_header(FILE *f, uint32_t samples) {
-    static const uint8_t fmt[44] = {
-        'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0,
-        1, 0, 1, 0, 0x44, 0xAC, 0, 0, 0x88, 0x58, 0x01, 0, 2, 0, 16, 0, 'd', 'a', 't', 'a', 0, 0, 0, 0 };
-    uint8_t h[44];
-    memcpy(h, fmt, sizeof h);
-    vip_put32(h + 4, 36 + samples * 2);
-    vip_put32(h + 40, samples * 2);
-    return fwrite(h, 1, sizeof h, f) == sizeof h;
-}
-
-/* The frame's sound into the recording (GEMU's gemu_mixer_run: its first
- * run, time going back or a second's gap start again from now). */
-static void vip_mix(RcaVipState *s) {
-    RcaVipCore *c = s->core;
-    const int16_t *kept = NULL;
-    unsigned n_kept = 0;
-    if (c->tone) {
-        gemu_tone_sync(c->tone);
-        kept = gemu_tone_take(c->tone, &n_kept);
-    }
-    uint64_t target = gemu_cycles_in((uint32_t)GEMU_TONE_RATE, gemu_now(c->machine));
-    if (!c->mix_synced || target < c->mix_pos || target - c->mix_pos > GEMU_TONE_RATE) {
-        c->mix_pos = target;
-        c->mix_synced = true;
-        return;
-    }
-    uint32_t n = (uint32_t)(target - c->mix_pos);
-    c->mix_pos = target;
-    if (!c->wav) return;
-    static uint8_t buf[512];
-    unsigned k = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        int v = i < n_kept ? kept[i] : n_kept ? kept[n_kept - 1] : 0;   /* past the end: held */
-        buf[k++] = (uint8_t)v;
-        buf[k++] = (uint8_t)((unsigned)v >> 8);
-        if (k == sizeof buf || i + 1 == n) {
-            fwrite(buf, 1, k, c->wav);
-            k = 0;
-        }
-    }
-    c->wav_samples += n;
-}
-
-static bool vip_wav_running(void *ud) {
-    const RcaVipState *s = ud;
-    return s->core && s->core->wav;
-}
-
-static bool vip_wav_start(void *ud, const char *path) {
-    RcaVipState *s = ud;
-    RcaVipCore *c = s->core;
-    if (!c || c->wav || !(c->wav = fopen(path, "wb"))) return false;
-    vip_wav_header(c->wav, 0);
-    c->wav_samples = 0;
-    if (c->tone) gemu_tone_keep(c->tone, true);
-    return true;
-}
-
-static bool vip_wav_stop(void *ud) {
-    RcaVipState *s = ud;
-    RcaVipCore *c = s->core;
-    if (!vip_wav_running(s)) return false;
-    if (c->tone) gemu_tone_keep(c->tone, false);
-    bool ok = fseek(c->wav, 0, SEEK_SET) == 0 && vip_wav_header(c->wav, c->wav_samples);
-    ok = fclose(c->wav) == 0 && ok;
-    c->wav = NULL;
-    return ok;
-}
-
 static void vip_monitor_create(RcaVipState *s) {
     GemuMonitor *mon = s->monitor = gemu_monitor_create();
     if (!mon) return;
@@ -657,12 +528,7 @@ static void vip_monitor_create(RcaVipState *s) {
     tape.status = vip_media_status_tape;
     if (s->cfg->tape_path) snprintf(tape.file, sizeof(tape.file), "%s", s->cfg->tape_path);
     gemu_monitor_register_media(mon, &tape);
-    GemuMonWav wav;
-    wav.start = vip_wav_start;
-    wav.stop = vip_wav_stop;
-    wav.running = vip_wav_running;
-    wav.ud = s;
-    gemu_monitor_set_wav(mon, &wav);
+    rca_sound_set_wav(&s->snd, mon);
 }
 
 /* ── Machine lifecycle ───────────────────────────────────────────────────── */
@@ -687,6 +553,8 @@ RcaVipState *rca_vip_create(RcaConfig *cfg) {
         return NULL;
     }
     for (unsigned p = 0; p < 256; p++) memset(s->mem + (p << 8), 0, 256);
+    s->mem_pages.mem = s->mem;
+    s->mem_pages.pages = 256;
 
     vip_monitor_create(s);
     bool ok = s->monitor && vip_load_roms(s, true);
@@ -706,7 +574,7 @@ static void rca_vip_reset(RcaVipState *s) {
     cdp1802_reset(s->cpu);
     if (s->vdc) cdp1861_reset(s->vdc);
     if (s->vis) cdp1869_reset(s->vis);
-    if (s->core->tone) gemu_tone_set_gate(s->core->tone, false);
+    rca_sound_gate(&s->snd, false);
     memset(s->vram, 0, sizeof(s->vram));
     s->draw_flag = true;
     s->key_down  = -1;
@@ -721,8 +589,7 @@ static void rca_vip_reset(RcaVipState *s) {
 void rca_vip_destroy(RcaVipState *s) {
     if (!s) return;
     if (s->core) {
-        gemu_beeper_off(&s->core->beeper);
-        vip_wav_stop(s);
+        rca_sound_close(&s->snd);
         if (s->core->machine) gemu_machine_free(s->core->machine);
         free(s->core);
     }
@@ -734,26 +601,6 @@ void rca_vip_destroy(RcaVipState *s) {
 
 /* ── A frame ─────────────────────────────────────────────────────────────── */
 
-/* The frame's sound: a tone if Q was on for half of it or more.  (GEMU's
- * starts and stops on the sample; this can't be streamed, see
- * gemu/tone_out.h.)  Nobody knows how long Q will stay on: the beeper hears
- * of a second, and then of a little more each frame. */
-static void vip_sound(RcaVipState *s, unsigned frame) {
-    RcaVipCore *c = s->core;
-    uint32_t now = s->cpu->cycle_count;
-    if (c->q_since) {
-        c->q_cycles += (unsigned)(now - c->q_since);
-        c->q_since = now ? now : 1;
-    }
-    bool on = c->q_cycles >= frame / 2;
-    c->q_cycles = 0;
-    if (s->cfg->sound_hw != RCA_SOUND_PCSPK) return;
-    unsigned ms = (unsigned)(frame * 1000UL / VIP_MCYCLE_HZ);
-    if (!on || !c->beeper.sounding)    c->tone_ms = VIP_TONE_MS;
-    else if (c->tone_ms > 200u + ms)   c->tone_ms -= ms;
-    gemu_beeper_frame(&c->beeper, "gemu-rca", VIP_TONE_HZ, on ? c->tone_ms : 0);
-}
-
 /* One frame (the CDP1861's 262 lines, or the CDP1869's 312, of 14 machine
  * cycles): the key held now, the machine run for the frame's time. */
 static void vip_frame(RcaVipState *s) {
@@ -764,8 +611,7 @@ static void vip_frame(RcaVipState *s) {
     s->hold_c = s->boot && !s->mem[0];
     unsigned n = s->vis ? CDP1869_MCYCLES_PER_FRAME : CDP1861_MCYCLES_PER_FRAME;
     gemu_machine_run_until(c->machine, gemu_machine_time(c->machine) + gemu_clocks(VIP_MCYCLE_HZ, n));
-    vip_sound(s, n);
-    vip_mix(s);
+    rca_sound_frame(&s->snd, n, VIP_MCYCLE_HZ);
     gemu_screen_frame_begin(c->screen);
 }
 
@@ -939,7 +785,7 @@ void rca_machine_run(RcaVipState *s) {
         } else {
             vip_present(s, display);       /* (show monitor steps) */
             gemu_machine_pace_reset(m);
-            gemu_beeper_off(&s->core->beeper);
+            rca_sound_pause(&s->snd);
             gemu_display_wait(display);
         }
     }

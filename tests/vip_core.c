@@ -179,7 +179,7 @@ static void sound_checks(void) {
     CHECK(played == 330 && stopped == 1);
     vip_q_out(1, s);
     vip_frame(s);
-    CHECK(played == 331 && last_ms == VIP_TONE_MS);
+    CHECK(played == 331 && last_ms == RCA_TONE_MS);
     rca_vip_reset(s);                       /* Q goes off */
     vip_frame(s);
     CHECK(played == 331 && stopped == 2);
