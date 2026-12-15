@@ -108,6 +108,7 @@ typedef struct Chip8Config {
     Chip8MachineType machine;
     uint32_t         fg_argb;     /* on-pixel color  (default: Octo yellow) */
     uint32_t         bg_argb;     /* off-pixel color (default: black) */
+    bool             no_shutdown; /* -no-shutdown */
 } Chip8Config;
 
 

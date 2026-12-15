@@ -3,7 +3,6 @@
 #include "gemu/menu.h"
 
 #define GEMU_DISPLAY_MAX_ACTIONS 32
-#define GEMU_DISPLAY_MAX_MEDIA   4
 #define GEMU_DISPLAY_MAX_PORTS   4
 #define GEMU_DISPLAY_RAW_QUEUE   32
 
@@ -23,10 +22,7 @@ struct GemuDisplay {
     uint8_t  raw_queue[GEMU_DISPLAY_RAW_QUEUE];
     int      raw_head, raw_tail;
 
-    GemuMediaDevice media[GEMU_DISPLAY_MAX_MEDIA];
-    int             n_media;
-    GemuInputPort   ports[GEMU_DISPLAY_MAX_PORTS];
-    int             n_ports;
+    GemuMonitor *monitor;   /* its drives and ports, pausing, the menus' commands */
 
     /* Frame skip (gemu_display.c) */
     bool     skipped;       /* the last frame wasn't drawn */
@@ -35,6 +31,7 @@ struct GemuDisplay {
 
     void (*ui_about)(struct GemuDisplay *);
     void (*ui_menus_changed)(struct GemuDisplay *);   /* the bar has another menu */
+    void (*ui_message)(struct GemuDisplay *, const char *text);   /* what went wrong */
     /* A file, or one of a list: false / -1 when the user cancels */
     bool (*ui_choose_file)(struct GemuDisplay *, const char *title, char *path, size_t len);
     int  (*ui_choose_item)(struct GemuDisplay *, const char *title, const char *prompt,

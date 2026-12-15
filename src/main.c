@@ -1,6 +1,7 @@
 #include "gemu/gemu.h"
 #include "gemu/args.h"
 #include "gemu/console.h"
+#include "gemu/monitor.h"
 #include "gemu/util.h"
 #include "gemu/video_win16.h"
 #include <commdlg.h>
@@ -141,8 +142,10 @@ static int gemu_main(int argc, char *argv[]) {
     char base_machine[64];
     machine_spec_name(machine_name, base_machine, sizeof(base_machine));
     for (int i = 0; i < N_MACHINES; i++)
-        if (strcmp(base_machine, MACHINES[i].name) == 0)
+        if (strcmp(base_machine, MACHINES[i].name) == 0) {
+            gemu_monitor_set_machine(base_machine);
             return MACHINES[i].fn(argc, argv);
+        }
     gemu_err("gemu: unknown machine '%s' (use -M ? to list)\n", base_machine);
     return 1;
 }

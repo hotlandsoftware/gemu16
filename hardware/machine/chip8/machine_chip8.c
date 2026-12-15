@@ -8,6 +8,8 @@
 #include "gemu/console.h"
 #include "gemu/util.h"
 #include "gemu/beeper.h"
+#include "gemu/monitor.h"
+#include "gemu/screendump.h"
 #include "octo.h"
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +52,7 @@ struct Chip8Machine {
     const Chip8Config *cfg;
     uint32_t      pal[2];       /* the display's colours: off, on */
     GemuBeeper    beeper;
+    GemuMonitor  *monitor;
 };
 
 /* ── ROM loading (raw .ch8 or compiled .8o) ──────────────────────────────── */
@@ -122,6 +125,54 @@ static void chip8_screen_update(void *ud, GemuBitmap *bmp, const GemuRect *clip)
            (size_t)(clip->y1 - clip->y0) * CHIP8_DISPLAY_W);
 }
 
+/* ── The monitor ─────────────────────────────────────────────────────────── */
+
+static bool chip8_stop_before(void *ud) {
+    Chip8Machine *s = ud;
+    return gemu_monitor_check_exec(s->monitor, s->cpu->PC);
+}
+
+static bool chip8_screendump(void *ud, const char *path) {
+    Chip8Machine *s = ud;
+    return gemu_screendump_mono(path, s->cpu->vram, CHIP8_DISPLAY_W, CHIP8_DISPLAY_H);
+}
+
+static bool chip8_mon_read(void *ud, uint64_t addr, uint8_t *val) {
+    const Chip8Machine *s = ud;
+    if (addr >= CHIP8_MEM_SIZE) return false;
+    *val = s->cpu->mem[(unsigned)addr];
+    return true;
+}
+
+static bool chip8_mon_write(void *ud, uint64_t addr, uint8_t val) {
+    Chip8Machine *s = ud;
+    if (addr >= CHIP8_MEM_SIZE) return false;
+    s->cpu->mem[(unsigned)addr] = val;
+    gemu_tb_cache_flush(&s->cpu->tb_cache);   /* poked code must be re-translated */
+    return true;
+}
+
+static void chip8_mon_cpu_state(void *ud, char *buf, size_t len) {
+    const Chip8State *c = ((const Chip8Machine *)ud)->cpu;
+    int n = snprintf(buf, len, "PC=%03X I=%03X SP=%X DT=%02X ST=%02X\n",
+                     c->PC, c->I, c->SP, c->delay, c->sound);
+    for (int r = 0; r < CHIP8_NUM_REGS && n >= 0 && (size_t)n < len; r++)
+        n += snprintf(buf + n, len - (size_t)n, "V%X=%02X%s", r, c->V[r],
+                      r == CHIP8_NUM_REGS - 1 ? "" : " ");
+}
+
+/* The monitor's step: one instruction, saying which. */
+static void chip8_exec_single(Chip8Machine *m) {
+    Chip8State *s = m->cpu;
+    if (s->PC + 1 >= CHIP8_MEM_SIZE) {
+        gemu_monitor_printf(m->monitor, "step: PC out of bounds (0x%04X)\n", s->PC);
+        return;
+    }
+    uint16_t raw = (uint16_t)((s->mem[s->PC] << 8) | s->mem[s->PC + 1]);
+    gemu_monitor_printf(m->monitor, "step @ PC=0x%04X  [%04X]\n", s->PC, raw);
+    chip8_exec_one(s);
+}
+
 static const GemuDeviceType chip8_board_type = {
     .name = "chip8-board", .desc = "CHIP-8 board (the display, the keypad)",
     .size = 0, .stateless = true,
@@ -145,9 +196,10 @@ static bool chip8_core_build(Chip8Machine *s) {
         gemu_screen_set_palette(s->screen, s->pal, 2);
         ok = gemu_machine_start(s->machine);
     }
-    if (ok)
+    if (ok) {
         gemu_timer_start_clocks(s->timers, CHIP8_TIMER_HZ, 1, 1, 0);
-    else
+        gemu_monitor_attach_machine(s->monitor, s->machine, NULL);
+    } else
         gemu_err("gemu-chip8: core machine: %s\n", gemu_machine_error(s->machine)[0]
                  ? gemu_machine_error(s->machine) : "a device couldn't be added");
     return ok;
@@ -159,6 +211,21 @@ Chip8Machine *chip8_machine_create(const Chip8Config *cfg) {
     s->cfg = cfg;
     s->pal[0] = cfg->bg_argb;
     s->pal[1] = cfg->fg_argb;
+    s->monitor = gemu_monitor_create();
+    if (!s->monitor) {
+        chip8_machine_destroy(s);
+        return NULL;
+    }
+    gemu_monitor_set_screendump_cb(s->monitor, chip8_screendump, s);
+    GemuMonMemory mem;
+    memset(&mem, 0, sizeof(mem));
+    mem.read = chip8_mon_read;
+    mem.write = chip8_mon_write;
+    mem.ud = s;
+    mem.addr_bits = 12;
+    mem.big_endian = true;
+    gemu_monitor_set_memory(s->monitor, &mem);
+    gemu_monitor_set_cpu_state_cb(s->monitor, chip8_mon_cpu_state, s);
     if (!chip8_core_build(s)) {
         chip8_machine_destroy(s);
         return NULL;
@@ -177,6 +244,7 @@ Chip8Machine *chip8_machine_create(const Chip8Config *cfg) {
         return NULL;
     }
     gemu_log("gemu-chip8: loaded %u bytes from '%s'\n", (unsigned)rom_len, cfg->rom_path);
+    gemu_monitor_register_rom(s->monitor, CHIP8_ROM_BASE, (uint32_t)rom_len, cfg->rom_path);
     return s;
 }
 
@@ -204,6 +272,7 @@ void chip8_machine_destroy(Chip8Machine *s) {
     if (!s) return;
     gemu_beeper_off(&s->beeper);
     if (s->machine) gemu_machine_free(s->machine);
+    gemu_monitor_destroy(s->monitor);
     free(s);
 }
 
@@ -229,6 +298,8 @@ static void chip8_frame(Chip8Machine *s, uint32_t pressed) {
         c->wait_key = false;
         c->PC += 2;
     }
+    gemu_chip8_set_stop_before(s->cpu_dev,
+        gemu_monitor_has_exec_breakpoints(s->monitor) ? chip8_stop_before : NULL, s);
     /* to the timers' tick, exactly (1/60 s added up frame by frame would
      * drift from it by rounding) */
     gemu_machine_run_until(s->machine, gemu_timer_expires(s->timers));
@@ -277,6 +348,9 @@ void chip8_machine_run(Chip8Machine *s, const Chip8Config *cfg) {
         gemu_err("gemu-chip8: failed to create display\n");
         return;
     }
+    gemu_display_set_monitor(display, s->monitor);
+    gemu_monitor_set_input_reset_cb(s->monitor, gemu_display_reset_input_bindings_ud, display);
+    gemu_monitor_start(s->monitor);
 
     uint32_t frames = 0, t0 = gemu_host_ms();
     while (true) {
@@ -290,7 +364,22 @@ void chip8_machine_run(Chip8Machine *s, const Chip8Config *cfg) {
         chip8_set_keys(s, held);
         if (s->cpu->wait_key) pressed = gemu_display_last_pressed(display);
 
-        bool paused = gemu_display_is_paused(display);
+        bool quit = false;
+        GemuMonCmd cmd;
+        while (!quit && (cmd = gemu_monitor_poll(s->monitor)) != GEMU_MON_NONE) {
+            if (cmd == GEMU_MON_QUIT) {
+                if (cfg->no_shutdown) gemu_monitor_shutdown_or_pause(s->monitor, true);
+                else                  quit = true;
+            } else if (cmd == GEMU_MON_RESET) {
+                chip8_machine_reset(s, cfg);
+            } else if (cmd == GEMU_MON_STEP) {
+                uint32_t n = gemu_monitor_step_count(s->monitor);
+                for (uint32_t i = 0; i < n; i++) chip8_exec_single(s);
+            }
+        }
+        if (quit) break;
+        bool paused = gemu_monitor_is_paused(s->monitor);
+        gemu_display_set_paused(display, paused);
         if (!paused) { chip8_frame(s, pressed); frames++; }
         chip8_present(s, display);
 
@@ -310,5 +399,6 @@ void chip8_machine_run(Chip8Machine *s, const Chip8Config *cfg) {
              (unsigned long)s->cpu->tb_misses);
     gemu_log("gemu-chip8: %lu frames in %lu ms\n",
              (unsigned long)frames, (unsigned long)(gemu_host_ms() - t0));
+    gemu_monitor_stop(s->monitor);
     gemu_display_destroy(display);
 }

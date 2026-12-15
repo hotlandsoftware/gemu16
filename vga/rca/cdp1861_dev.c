@@ -17,7 +17,7 @@ static bool vdc_init(GemuDevice *d) {
 
 static void vdc_describe(GemuDevice *d, char *buf, size_t len) {
     const Cdp1861 *x = d->priv;
-    snprintf(buf, len, "line %u of %u, machine cycle %u; display %s, frame interrupt %s, "
+    snprintf(buf, len, "NTSC, line %u of %u, machine cycle %u; display %s, frame interrupt %s, "
              "DMA byte %u", x->line_counter, CDP1861_LINES_TOTAL, x->mcycle, x->display_on ? "on" : "off",
              x->int_fired ? "fired" : "not yet", x->display_addr);
 }

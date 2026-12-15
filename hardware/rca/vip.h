@@ -19,6 +19,7 @@ typedef struct RcaVipState {
     Cdp1869 *vis;              /* the vis device's (a VP-590's CDP1869), or NULL */
     RcaConfig *cfg;
     struct GemuDisplay *display;   /* NULL before and after the run */
+    struct GemuMonitor *monitor;
     uint8_t *mem;              /* VIP_MEM_SIZE: a segment */
 
     /* Compact cassette tape */

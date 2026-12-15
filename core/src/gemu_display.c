@@ -7,12 +7,11 @@
 #include <string.h>
 
 static char vm_name[64];
-static bool start_paused;
 static bool show_menubar = true;
 static bool frame_skip = true;
 
 void gemu_set_vm_name(const char *name) { snprintf(vm_name, sizeof(vm_name), "%s", name ? name : ""); }
-void gemu_display_set_start_paused(bool on) { start_paused = on; }
+const char *gemu_vm_name(void) { return vm_name[0] ? vm_name : NULL; }
 void gemu_display_set_show_menubar(bool show) { show_menubar = show; }
 bool gemu_display_show_menubar(void) { return show_menubar; }
 void gemu_display_set_frame_skip(bool on) { frame_skip = on; }
@@ -101,7 +100,6 @@ void gemu_window_title(char *buf, size_t len, const char *role, bool paused) {
 
 GemuDisplay *gemu_display_create(GemuDisplayType type, const GemuDisplayConfig *cfg) {
     GemuDisplay *d = type == GEMU_DISPLAY_WIN16 ? gemu_display_win16_create(cfg) : NULL;
-    if (d) d->paused = start_paused;
     return d;
 }
 
@@ -174,14 +172,19 @@ void gemu_display_set_input(GemuDisplay *d, const GemuDisplayConfig *cfg) {
     d->held = d->held_prev = d->last_pressed = 0;       /* the old actions' bits */
 }
 
-void gemu_display_add_media(GemuDisplay *d, const GemuMediaDevice *dev) {
-    if (d->n_media == GEMU_DISPLAY_MAX_MEDIA) return;
-    d->media[d->n_media++] = *dev;
-    if (d->n_media == 1 && d->ui_menus_changed) d->ui_menus_changed(d);    /* Blocks */
+void gemu_display_set_monitor(GemuDisplay *d, GemuMonitor *mon) {
+    d->monitor = mon;
+    d->paused = gemu_monitor_is_paused(mon);
+    if (d->ui_menus_changed) d->ui_menus_changed(d);    /* Blocks, Input */
 }
 
-void gemu_display_add_input_port(GemuDisplay *d, const GemuInputPort *port) {
-    if (d->n_ports < GEMU_DISPLAY_MAX_PORTS) d->ports[d->n_ports++] = *port;
+void gemu_display_set_paused(GemuDisplay *d, bool paused) {
+    if (d) d->paused = paused;
+}
+
+void gemu_display_reset_input_bindings_ud(void *ud) {
+    GemuDisplay *d = ud;
+    if (d && d->do_reset_input_bindings) d->do_reset_input_bindings(d);
 }
 
 uint32_t gemu_display_last_pressed(const GemuDisplay *d) { return d->last_pressed; }

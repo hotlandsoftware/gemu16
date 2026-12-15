@@ -1,6 +1,7 @@
 #pragma once
 #include "display.h"
 #include "args.h"
+#include "monitor.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -9,8 +10,7 @@
  * A machine's window: its picture, its keys, its menu bar.  The machine's
  * view of GEMU's gemu/gemu_display.h, with one backend (gemu_display_win16.c).
  *
- * GEMU's monitor isn't here (it reads commands on a thread of its own, from a
- * console): pausing is the display's, and Machine > Pause works it.
+ * Pausing is the monitor's (stop / cont); Machine > Pause works it.
  */
 
 typedef struct GemuDisplay GemuDisplay;
@@ -78,38 +78,25 @@ bool         gemu_display_is_paused(const GemuDisplay *d);
  * more. */
 uint32_t     gemu_display_pop_raw_key(GemuDisplay *d);
 
-/* ── Media and input ports ───────────────────────────────────────────────────
- * What GEMU's machines register with their monitor, and its menus then work
- * on: the Blocks menu's drives and the Input menu's ports.  Here the window
- * has them, and the menus call the machine, between frames. */
-typedef struct {
-    const char *name;                  /* "tape" */
-    char        file[260];             /* what's in it; "" = nothing */
-    void       *ud;
-    bool      (*change)(void *ud, const char *path);  /* false: gemu_err() said why */
-    void      (*eject)(void *ud);
-} GemuMediaDevice;
-void gemu_display_add_media(GemuDisplay *d, const GemuMediaDevice *dev);
-
-typedef struct {
-    const char *name;                  /* "keypad" */
-    const char *label;                 /* for the menu: "Hex keypad" */
-    const GemuDevDesc *drivers;        /* what fits; ends with a NULL name */
-    char        driver[32];            /* plugged in now; "" = nothing */
-    void       *ud;
-    int         arg;                   /* passed to plug: which port */
-    void      (*plug)(void *ud, int arg, const char *driver);   /* NULL unplugs */
-} GemuInputPort;
-void gemu_display_add_input_port(GemuDisplay *d, const GemuInputPort *port);
+/* ── The monitor ─────────────────────────────────────────────────────────────
+ * The machine's monitor (gemu/monitor.h): its drives and input ports are
+ * the Blocks and Input menus', and the menus work through its commands
+ * (stop / cont, system_reset, screendump, change, eject, device_add,
+ * device_del), as GEMU's.  Ctrl+Alt+2 opens the monitor window. */
+void gemu_display_set_monitor(GemuDisplay *d, GemuMonitor *mon);
+/* The title's [Paused], and the wait: the machine's loop sets it from
+ * gemu_monitor_is_paused(), as GEMU's. */
+void gemu_display_set_paused(GemuDisplay *d, bool paused);
+/* reset keys: every binding back to its default (a GemuDisplay *ud) */
+void gemu_display_reset_input_bindings_ud(void *ud);
 
 /* ── Window titles ───────────────────────────────────────────────────────────
  * "GEMU", or "GEMU (name)" when the user passed -name, with " [Paused]"
  * appended while the VM is paused. */
 void gemu_set_vm_name(const char *name);
+const char *gemu_vm_name(void);        /* NULL without -name */
 void gemu_window_title(char *buf, size_t len, const char *role, bool paused);
 
-/* -S */
-void gemu_display_set_start_paused(bool on);
 /* -display win16,show-menubar=off */
 void gemu_display_set_show_menubar(bool show);
 bool gemu_display_show_menubar(void);

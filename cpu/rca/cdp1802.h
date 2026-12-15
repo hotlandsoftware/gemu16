@@ -89,6 +89,8 @@ void cdp1802_reset(Cdp1802 *cpu);
  * it does itself.  Returns how many it ran: fewer when a callback called
  * cdp1802_yield(), after that instruction. */
 unsigned cdp1802_run(Cdp1802 *cpu, unsigned n);
+/* The monitor's info cpu: D, DF, P, X, T, IE, Q, EF, the count, R0-RF */
+void cdp1802_format_state(const Cdp1802 *cpu, char *buf, size_t len);
 static inline void cdp1802_yield(Cdp1802 *cpu) { cpu->yield = true; }
 
 /* Called by peripherals to queue requests */

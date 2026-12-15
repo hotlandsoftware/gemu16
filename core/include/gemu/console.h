@@ -19,6 +19,12 @@ void gemu_log(const char *fmt, ...);
 
 bool gemu_log_open(const char *path);    /* -D FILE */
 
+/* While a monitor command runs, what's printed is its output too (GEMU's
+ * stdout and stderr are the monitor's terminal): fn gets each piece, err
+ * for gemu_err()'s, which then isn't kept for gemu_console_show().  NULL
+ * ends it. */
+void gemu_console_tap(void (*fn)(const char *s, bool err, void *ud), void *ud);
+
 /* Shows what's been printed, and waits for the user to close it. */
 void gemu_console_show(void);
 /* gemu_console_show(), then exit(). */

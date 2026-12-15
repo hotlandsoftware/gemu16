@@ -189,6 +189,7 @@ int rca_setup(int argc, char *argv[]) {
         return 1;
 
     cfg.display_type  = args.display_type;
+    cfg.no_shutdown   = args.no_shutdown;
     cfg.display_scale = args.display_scale;
     if (cfg.n_roms == 0) {
         gemu_err("gemu: no ROMs provided for 'vip' (-rom [ADDR:]FILE)\n");

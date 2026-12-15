@@ -24,7 +24,7 @@ DOSFLAGS := $(CFLAGS) -bt=dos
 
 RCA_SRCS := cpu/rca/cdp1802.c cpu/rca/cdp1802_dev.c vga/rca/cdp1861.c vga/rca/cdp1861_dev.c \
             vga/rca/cdp1869.c vga/rca/cdp1869_dev.c hardware/device/input/rca_keyboard.c \
-            hardware/device/storage/tape.c
+            hardware/device/storage/tape.c hardware/device/audio/tone.c
 
 SRCS := src/main.c src/chip8_setup.c src/rca_setup.c $(RCA_SRCS) \
         hardware/machine/rca/machine_vip.c \
@@ -33,18 +33,24 @@ SRCS := src/main.c src/chip8_setup.c src/rca_setup.c $(RCA_SRCS) \
         core/src/args.c core/src/beeper.c core/src/console_win16.c core/src/gemu_display.c \
         core/src/gemu_display_menu.c core/src/gemu_display_win16.c \
         core/src/gemu_menubar_win16.c core/src/input_dialog_win16.c core/src/list_dialog_win16.c \
-        core/src/memory.c core/src/menu.c \
+        core/src/memory.c core/src/menu.c core/src/monitor.c core/src/monitor_cmds.c \
+        core/src/monitor_dev.c core/src/monitor_input.c core/src/monitor_symbols.c \
+        core/src/monitor_win16.c core/src/screendump.c \
         core/src/tcg.c core/src/tone_out_win16.c core/src/util.c core/src/video_win16.c core/src/win16_keys.c
 DEV_SRCS := $(wildcard core/src/dev/*.c)
 SRCS += $(DEV_SRCS)
 OBJS := $(SRCS:%.c=build/%.obj)
 HDRS := $(shell find core cpu hardware vga -name '*.h')
 
+# The monitor, but for its window (tests/mon_stubs.inc)
+MON_TEST_SRCS := core/src/monitor.c core/src/monitor_cmds.c core/src/monitor_dev.c \
+                 core/src/monitor_input.c core/src/monitor_symbols.c core/src/screendump.c
 TEST_SRCS := tests/chip8_core.c cpu/chip8/chip8_cpu.c cpu/chip8/chip8_dev.c \
-             cpu/chip8/octo.c core/src/beeper.c core/src/memory.c core/src/tcg.c $(DEV_SRCS)
+             cpu/chip8/octo.c core/src/beeper.c core/src/memory.c core/src/tcg.c $(DEV_SRCS) \
+             $(MON_TEST_SRCS)
 TEST_OBJS := $(TEST_SRCS:%.c=build/dos/%.obj)
 VIP_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/vip_core.c $(RCA_SRCS) core/src/beeper.c \
-                 core/src/memory.c $(DEV_SRCS))
+                 core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 
 .PHONY: all check check-chip8 check-vip install clean
 .DELETE_ON_ERROR:
@@ -54,11 +60,20 @@ build/%.obj: %.c $(HDRS) Makefile
 	@mkdir -p $(dir $@)
 	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(WINFLAGS) -fo=$@ $<
 
+# The monitor's tables and buffers: out of DGROUP (the stack and the near
+# heap's 64 KB), its strings into the code, its arrays into far segments.
+MON_OBJS := $(patsubst %,build/core/src/%.obj,monitor monitor_cmds monitor_dev monitor_input \
+                                              monitor_symbols monitor_win16 screendump)
+$(MON_OBJS): WINFLAGS += -zc -zt=32
+$(MON_TEST_SRCS:%.c=build/dos/%.obj) build/dos/tests/vip_core.obj build/dos/tests/chip8_core.obj: DOSFLAGS += -zc -zt=32
+
 build/dos/%.obj: %.c $(HDRS) Makefile
 	@mkdir -p $(dir $@)
 	INCLUDE='$(WATCOM)/h' $(OWBIN)/wcc $(DOSFLAGS) -fo=$@ $<
-build/dos/tests/chip8_core.obj: hardware/machine/chip8/machine_chip8.c
-build/dos/tests/vip_core.obj: hardware/machine/rca/machine_vip.c tests/vip_script.inc tests/vip_golden.inc
+build/dos/tests/chip8_core.obj: hardware/machine/chip8/machine_chip8.c tests/mon_stubs.inc \
+                                 tests/chip8_monitor_script.inc tests/chip8_mon_golden.inc
+build/dos/tests/vip_core.obj: hardware/machine/rca/machine_vip.c tests/mon_stubs.inc tests/vip_script.inc tests/vip_golden.inc \
+                               tests/vip_monitor_script.inc tests/vip_mon_golden.inc
 
 build/gemu16.res: packaging/windows/gemu16.rc packaging/windows/gemu.ico
 	@mkdir -p build

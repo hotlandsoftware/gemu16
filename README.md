@@ -19,5 +19,16 @@ make install    # to ~/dosbox-x/GEMU16 (C:\GEMU16 there); DESTDIR=... for elsewh
 
 `GEMU -M <machine> -h` lists a machine's options.
 
+## Monitor
+GEMU's monitor, in a window: Ctrl+Alt+2 opens it, `help` lists the commands
+(`info`, `x`, `break`, `step`, `savevm`, `screendump`, `wavcapture`,
+`device_add`, ...). Up and Down recall earlier lines. A breakpoint brings it up.
+- `-monitor vc` (or `stdio`) opens it at start; `-monitor none` turns it off
+- `-S` starts paused; `cont` goes on
+- `-no-shutdown`: `quit` pauses instead of ending
+
+There's no VNC or network here, so their commands answer as GEMU's do without
+`-vnc` or `-nic`.
+
 ## Supported Targets
 - Windows 3.1

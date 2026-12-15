@@ -3,6 +3,7 @@
 #include "cdp1861_dev.h"
 #include "cdp1869_dev.h"
 #include "input/rca_keyboard.h"
+#include "audio/tone.h"
 #include "gemu/beeper.h"
 #include "gemu/console.h"
 #include "gemu/dev/device.h"
@@ -13,6 +14,8 @@
 #include "gemu/dev/state.h"
 #include "gemu/gemu_display.h"
 #include "gemu/memory.h"
+#include "gemu/monitor.h"
+#include "gemu/screendump.h"
 #include "gemu/util.h"
 #include <i86.h>
 #include <malloc.h>
@@ -36,7 +39,11 @@
  * cdp1861_run() / cdp1869_run(). */
 typedef struct RcaVipCore {
     GemuMachine   *machine;
-    GemuDevice    *board, *cpu, *vdc, *vis;
+    GemuDevice    *board, *cpu, *vdc, *vis, *tone;
+    FILE          *wav;         /* wavcapture: GEMU's mixer, a frame at a time */
+    uint32_t       wav_samples;
+    uint64_t       mix_pos;     /* the next sample to mix */
+    bool           mix_synced;
     GemuSpace     *bus;
     GemuSpaceCache cache;
     GemuScreen    *screen;
@@ -94,6 +101,7 @@ static void vip_q_out(uint8_t q, void *ud) {
         c->q_since = 0;
     }
     if (s->vis) s->vis->q = q & 1u;
+    if (c->tone) gemu_tone_set_gate(c->tone, q != 0);
 }
 
 /* EF2 the front panel, EF3 the tape or the VP-601's data-ready, EF4 a key;
@@ -203,8 +211,7 @@ static const GemuHandlers vis_char_handlers = { .r8 = vis_char_r, .w8 = vis_char
 static const GemuHandlers vis_page_handlers = { .r8 = vis_page_r, .w8 = vis_page_w };
 
 /* The executor's run: as far as the tape's next change. */
-static unsigned vip_run(void *ud, unsigned n) {
-    RcaVipState *s = ud;
+static unsigned vip_run_span(RcaVipState *s, unsigned n) {
     vip_key_flags(s);
     if (s->tape.playing) {
         uint8_t level = (uint8_t)vip_tape_ef3(&s->tape, s->cpu->cycle_count);
@@ -214,6 +221,31 @@ static unsigned vip_run(void *ud, unsigned n) {
         if (k < n) n = (unsigned)k;
     }
     return s->vdc ? cdp1861_run(s->vdc, s->cpu, n) : cdp1869_run(s->vis, s->cpu, n);
+}
+
+/* With breakpoints, a machine cycle at a time, as GEMU's always goes, to
+ * stop before an instruction at one. */
+static unsigned vip_run(void *ud, unsigned n) {
+    RcaVipState *s = ud;
+    if (!gemu_monitor_has_exec_breakpoints(s->monitor))
+        return vip_run_span(s, n);
+    unsigned done = 0;
+    while (done < n) {
+        if (s->cpu->state == CDP1802_S_FETCH &&
+            gemu_monitor_check_exec(s->monitor, s->cpu->R[s->cpu->P])) {
+            gemu_machine_stop(s->core->machine);
+            break;
+        }
+        done += vip_run_span(s, 1);
+    }
+    return done;
+}
+
+/* The monitor's step: to the next instruction's fetch. */
+static void vip_step_instruction(RcaVipState *s) {
+    uint32_t start = s->cpu->insn_count;
+    for (int i = 0; i < 1024 && s->cpu->insn_count == start; i++)
+        vip_run_span(s, 1);
 }
 
 /* ── Where a program starts ──────────────────────────────────────────────── */
@@ -286,8 +318,11 @@ static bool vip_load_roms(RcaVipState *s, bool say) {
             if (say) gemu_err("gemu-rca: failed to load '%s'\n", r->path);
             return false;
         }
-        if (say) gemu_log("gemu-rca: %lu bytes @ 0x%04lX  <- %s\n",
-                          (unsigned long)len, (unsigned long)r->addr, r->path);
+        if (say) {
+            gemu_log("gemu-rca: %lu bytes @ 0x%04lX  <- %s\n",
+                     (unsigned long)len, (unsigned long)r->addr, r->path);
+            gemu_monitor_register_rom(s->monitor, r->addr, len, r->path);
+        }
     }
     return true;
 }
@@ -304,7 +339,14 @@ static void vip_board_describe(GemuDevice *d, char *buf, size_t len) {
              s->tape.n_bits ? (s->tape.playing ? "playing" : "stopped") : "none");
 }
 
-static void vip_board_post_load(GemuDevice *d) { vip_map(*(RcaVipState **)d->priv); }
+/* After a load: the mapping again, and the mixer goes on from the loaded
+ * moment (GEMU's gemu_streams_after_load). */
+static void vip_board_post_load(GemuDevice *d) {
+    RcaVipState *s = *(RcaVipState **)d->priv;
+    vip_map(s);
+    s->core->mix_synced = true;
+    s->core->mix_pos = gemu_cycles_in((uint32_t)GEMU_TONE_RATE, gemu_now(d->machine));
+}
 
 static const GemuDeviceType vip_board_type = {
     .name = "vip-board", .desc = "COSMAC VIP board (memory, keypad, tape)",
@@ -389,6 +431,8 @@ static bool vip_core_build(RcaVipState *s) {
               (c->cpu = gemu_device_add(c->machine, &gemu_cdp1802_type, "cpu", NULL, NULL)) != NULL;
     if (ok && !vis) ok = (c->vdc = gemu_device_add(c->machine, &gemu_cdp1861_type, "vdc", NULL, NULL)) != NULL;
     if (ok && vis)  ok = (c->vis = gemu_device_add(c->machine, &gemu_cdp1869_type, "vis", NULL, NULL)) != NULL;
+    if (ok && cfg->sound_hw == RCA_SOUND_PCSPK)
+        ok = (c->tone = gemu_device_add(c->machine, &gemu_tone_type, "tone", NULL, "freq=250")) != NULL;
     if (ok) {
         *(RcaVipState **)c->board->priv = s;
         ok = vip_board_state(s, c->board) && gemu_machine_init(c->machine);
@@ -428,10 +472,202 @@ static bool vip_core_build(RcaVipState *s) {
     if (!ok)
         gemu_err("gemu-rca: core machine: %s\n", gemu_machine_error(c->machine)[0]
                  ? gemu_machine_error(c->machine) : "a device couldn't be added");
+    else
+        gemu_monitor_attach_machine(s->monitor, c->machine, "program");
     return ok;
 }
 
+/* ── The monitor ─────────────────────────────────────────────────────────────
+ * x / peek / poke / memsave see the CPU's memory (with a CDP1869 its page
+ * RAM at F800h; its character RAM can't be read without side effects);
+ * pokes are the CPU's writes.  info cpu, screendump (the picture in black
+ * and white, as GEMU's), the tape drive, the keypad's and the keyboard's
+ * sockets. */
+
+static bool vip_mon_read(void *ud, uint64_t addr, uint8_t *val) {
+    RcaVipState *s = ud;
+    if (addr > 0xffffu) return false;
+    if (s->vis) {
+        if (addr >= 0xf400 && addr <= 0xf7ff)
+            return false;
+        if (addr >= 0xf800) {
+            *val = cdp1869_page_read(s->vis, (uint16_t)(addr - 0xf800));
+            return true;
+        }
+    }
+    *val = s->mem[(uint16_t)addr];
+    return true;
+}
+
+static bool vip_mon_write(void *ud, uint64_t addr, uint8_t val) {
+    RcaVipState *s = ud;
+    if (addr > 0xffffu) return false;
+    gemu_space_write8(s->core->bus, (uint16_t)addr, val);     /* same as a CPU write */
+    s->draw_flag = true;
+    return true;
+}
+
+static void vip_mon_cpu_state(void *ud, char *buf, size_t len) {
+    cdp1802_format_state(((const RcaVipState *)ud)->cpu, buf, len);
+}
+
+static bool vip_screendump(void *ud, const char *path) {
+    RcaVipState *s = ud;
+    const GemuBitmap *b = gemu_screen_render(s->core->screen);
+    return gemu_screendump_mono(path, b->pix, b->width, b->height);
+}
+
+static GemuMediaResult vip_media_change_tape(void *ud, const char *arg, char *err, size_t err_len) {
+    RcaVipState *s = ud;
+    if (!arg || !arg[0]) {
+        snprintf(err, err_len, "missing tape path");
+        return GEMU_MEDIA_ERR;
+    }
+    uint16_t addr = 0x0000;
+    const char *file = arg;
+    const char *colon = strchr(arg, ':');
+    if (colon && colon != arg && colon - arg != 1) {     /* (C:\..., a drive) */
+        char addr_buf[32];
+        size_t alen = (size_t)(colon - arg);
+        if (alen < sizeof(addr_buf)) {
+            memcpy(addr_buf, arg, alen);
+            addr_buf[alen] = 0;
+            addr = (uint16_t)strtoul(addr_buf, NULL, 0);
+            file = colon + 1;
+        }
+    }
+    if (!vip_tape_load(&s->tape, file, addr, s->cpu->cycle_count)) {
+        snprintf(err, err_len, "failed to load tape '%s'", file);
+        return GEMU_MEDIA_ERR;
+    }
+    return GEMU_MEDIA_OK;
+}
+
+static GemuMediaResult vip_media_eject_tape(void *ud, char *err, size_t err_len) {
+    (void)err; (void)err_len;
+    vip_tape_eject(&((RcaVipState *)ud)->tape);
+    gemu_log("tape: ejected\n");
+    return GEMU_MEDIA_OK;
+}
+
+static void vip_media_status_tape(void *ud, char *buf, size_t buf_len) {
+    const RcaVipState *s = ud;
+    if (s->tape.path[0])
+        snprintf(buf, buf_len, "%s%s", s->tape.path, s->tape.playing ? " (playing)" : "");
+    else
+        snprintf(buf, buf_len, "empty");
+}
+
+/* wavcapture: what GEMU's mixer records, 44.1 kHz mono - the tone's
+ * stream, or silence without one - written at the end of each frame. */
+static void vip_put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+
+static bool vip_wav_header(FILE *f, uint32_t samples) {
+    static const uint8_t fmt[44] = {
+        'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0,
+        1, 0, 1, 0, 0x44, 0xAC, 0, 0, 0x88, 0x58, 0x01, 0, 2, 0, 16, 0, 'd', 'a', 't', 'a', 0, 0, 0, 0 };
+    uint8_t h[44];
+    memcpy(h, fmt, sizeof h);
+    vip_put32(h + 4, 36 + samples * 2);
+    vip_put32(h + 40, samples * 2);
+    return fwrite(h, 1, sizeof h, f) == sizeof h;
+}
+
+/* The frame's sound into the recording (GEMU's gemu_mixer_run: its first
+ * run, time going back or a second's gap start again from now). */
+static void vip_mix(RcaVipState *s) {
+    RcaVipCore *c = s->core;
+    const int16_t *kept = NULL;
+    unsigned n_kept = 0;
+    if (c->tone) {
+        gemu_tone_sync(c->tone);
+        kept = gemu_tone_take(c->tone, &n_kept);
+    }
+    uint64_t target = gemu_cycles_in((uint32_t)GEMU_TONE_RATE, gemu_now(c->machine));
+    if (!c->mix_synced || target < c->mix_pos || target - c->mix_pos > GEMU_TONE_RATE) {
+        c->mix_pos = target;
+        c->mix_synced = true;
+        return;
+    }
+    uint32_t n = (uint32_t)(target - c->mix_pos);
+    c->mix_pos = target;
+    if (!c->wav) return;
+    static uint8_t buf[512];
+    unsigned k = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        int v = i < n_kept ? kept[i] : n_kept ? kept[n_kept - 1] : 0;   /* past the end: held */
+        buf[k++] = (uint8_t)v;
+        buf[k++] = (uint8_t)((unsigned)v >> 8);
+        if (k == sizeof buf || i + 1 == n) {
+            fwrite(buf, 1, k, c->wav);
+            k = 0;
+        }
+    }
+    c->wav_samples += n;
+}
+
+static bool vip_wav_running(void *ud) {
+    const RcaVipState *s = ud;
+    return s->core && s->core->wav;
+}
+
+static bool vip_wav_start(void *ud, const char *path) {
+    RcaVipState *s = ud;
+    RcaVipCore *c = s->core;
+    if (!c || c->wav || !(c->wav = fopen(path, "wb"))) return false;
+    vip_wav_header(c->wav, 0);
+    c->wav_samples = 0;
+    if (c->tone) gemu_tone_keep(c->tone, true);
+    return true;
+}
+
+static bool vip_wav_stop(void *ud) {
+    RcaVipState *s = ud;
+    RcaVipCore *c = s->core;
+    if (!vip_wav_running(s)) return false;
+    if (c->tone) gemu_tone_keep(c->tone, false);
+    bool ok = fseek(c->wav, 0, SEEK_SET) == 0 && vip_wav_header(c->wav, c->wav_samples);
+    ok = fclose(c->wav) == 0 && ok;
+    c->wav = NULL;
+    return ok;
+}
+
+static void vip_monitor_create(RcaVipState *s) {
+    GemuMonitor *mon = s->monitor = gemu_monitor_create();
+    if (!mon) return;
+    gemu_monitor_set_screendump_cb(mon, vip_screendump, s);
+    GemuMonMemory mem;
+    memset(&mem, 0, sizeof(mem));
+    mem.read = vip_mon_read;
+    mem.write = vip_mon_write;
+    mem.ud = s;
+    mem.addr_bits = 16;
+    mem.big_endian = true;
+    gemu_monitor_set_memory(mon, &mem);
+    gemu_monitor_set_cpu_state_cb(mon, vip_mon_cpu_state, s);
+    GemuMediaDevice tape;
+    memset(&tape, 0, sizeof(tape));
+    tape.name   = "tape";
+    tape.kind   = "tape";
+    tape.ud     = s;
+    tape.change = vip_media_change_tape;
+    tape.eject  = vip_media_eject_tape;
+    tape.status = vip_media_status_tape;
+    if (s->cfg->tape_path) snprintf(tape.file, sizeof(tape.file), "%s", s->cfg->tape_path);
+    gemu_monitor_register_media(mon, &tape);
+    GemuMonWav wav;
+    wav.start = vip_wav_start;
+    wav.stop = vip_wav_stop;
+    wav.running = vip_wav_running;
+    wav.ud = s;
+    gemu_monitor_set_wav(mon, &wav);
+}
+
 /* ── Machine lifecycle ───────────────────────────────────────────────────── */
+
+static void vip_sockets_register(RcaVipState *s);
 
 RcaVipState *rca_vip_create(RcaConfig *cfg) {
     RcaVipState *s = calloc(1, sizeof(*s));
@@ -452,7 +688,8 @@ RcaVipState *rca_vip_create(RcaConfig *cfg) {
     }
     for (unsigned p = 0; p < 256; p++) memset(s->mem + (p << 8), 0, 256);
 
-    bool ok = vip_load_roms(s, true);
+    vip_monitor_create(s);
+    bool ok = s->monitor && vip_load_roms(s, true);
     if (ok && (s->real_wiring = vip_monitor_rom(s)) == true)     /* decides what the core machine has */
         gemu_log("gemu-rca: monitor ROM at 0x8000: reset, keypad and tape wired as on the VIP\n");
     if (!ok || !vip_core_build(s) ||
@@ -461,6 +698,7 @@ RcaVipState *rca_vip_create(RcaConfig *cfg) {
         return NULL;
     }
     vip_apply_start_addr(s);
+    vip_sockets_register(s);
     return s;
 }
 
@@ -468,6 +706,7 @@ static void rca_vip_reset(RcaVipState *s) {
     cdp1802_reset(s->cpu);
     if (s->vdc) cdp1861_reset(s->vdc);
     if (s->vis) cdp1869_reset(s->vis);
+    if (s->core->tone) gemu_tone_set_gate(s->core->tone, false);
     memset(s->vram, 0, sizeof(s->vram));
     s->draw_flag = true;
     s->key_down  = -1;
@@ -477,17 +716,18 @@ static void rca_vip_reset(RcaVipState *s) {
     vip_tape_rewind(&s->tape, s->cpu->cycle_count);
     vip_load_roms(s, false);
     vip_apply_start_addr(s);
-    gemu_log("gemu-rca: reset\n");
 }
 
 void rca_vip_destroy(RcaVipState *s) {
     if (!s) return;
     if (s->core) {
         gemu_beeper_off(&s->core->beeper);
+        vip_wav_stop(s);
         if (s->core->machine) gemu_machine_free(s->core->machine);
         free(s->core);
     }
     vip_tape_destroy(&s->tape);
+    gemu_monitor_destroy(s->monitor);
     if (s->mem) hfree(s->mem);
     free(s);
 }
@@ -525,6 +765,7 @@ static void vip_frame(RcaVipState *s) {
     unsigned n = s->vis ? CDP1869_MCYCLES_PER_FRAME : CDP1861_MCYCLES_PER_FRAME;
     gemu_machine_run_until(c->machine, gemu_machine_time(c->machine) + gemu_clocks(VIP_MCYCLE_HZ, n));
     vip_sound(s, n);
+    vip_mix(s);
     gemu_screen_frame_begin(c->screen);
 }
 
@@ -581,15 +822,17 @@ static void vip_input(RcaVipState *s, GemuDisplay *display, uint32_t held) {
             s->keys[k] = (uint8_t)(held >> k & 1);
 }
 
-/* ── Input ports: Input > Hex keypad / ASCII keyboard ────────────────────────
- * The hex keypad and the VP-601 ASCII keyboard each have their own socket;
- * the machine reads cfg->keyboard as it goes (rca_vip_has_keypad/_vp601). */
+/* ── Input ports: device_add / device_del and Input > Hex keypad / ASCII
+ * keyboard.  The hex keypad and the VP-601 ASCII keyboard each have their
+ * own socket; the machine reads cfg->keyboard as it goes
+ * (rca_vip_has_keypad/_vp601). */
 
 enum { VIP_SOCKET_KEYPAD, VIP_SOCKET_KEYBOARD };
 
-static void vip_socket_plug(void *ud, int socket, const char *driver) {
+static bool vip_socket_plug(void *ud, int socket, const char *driver, char *err, size_t err_len) {
     RcaVipState *s = ud;
     bool keypad = rca_vip_has_keypad(s->cfg), vp601 = rca_vip_has_vp601(s->cfg);
+    (void)err; (void)err_len;
     if (socket == VIP_SOCKET_KEYPAD) keypad = driver != NULL;
     else                             vp601  = driver != NULL;
     s->cfg->keyboard = keypad && vp601 ? RCA_KEYBOARD_BOTH
@@ -604,40 +847,30 @@ static void vip_socket_plug(void *ud, int socket, const char *driver) {
         vip_input_cfg(s->cfg, &in);
         gemu_display_set_input(s->display, &in);
     }
+    return true;
 }
 
-static bool vip_tape_change(void *ud, const char *path) {
-    RcaVipState *s = ud;
-    return vip_tape_load(&s->tape, path, 0, s->cpu->cycle_count);
-}
-
-static void vip_tape_out(void *ud) {
-    vip_tape_eject(&((RcaVipState *)ud)->tape);
-    gemu_log("tape: ejected\n");
-}
-
-static void vip_attach(RcaVipState *s, GemuDisplay *display) {
+static void vip_sockets_register(RcaVipState *s) {
     static const GemuDevDesc keypads[] = {
         { "vip-keypad", "COSMAC VIP 16-key hexadecimal keypad" }, { NULL, NULL } };
     static const GemuDevDesc keyboards[] = {
         { "vp601", "RCA COSMAC VIP VP601 ASCII/QWERTY keyboard" }, { NULL, NULL } };
-    GemuInputPort port = {
-        .name = "keypad", .label = "Hex keypad", .drivers = keypads,
-        .arg = VIP_SOCKET_KEYPAD, .plug = vip_socket_plug };
+    GemuInputPort port;
+    memset(&port, 0, sizeof(port));
+    port.name = "keypad";
+    port.label = "Hex keypad";
+    port.drivers = keypads;
     port.ud = s;
+    port.arg = VIP_SOCKET_KEYPAD;
+    port.plug = vip_socket_plug;
     strcpy(port.driver, rca_vip_has_keypad(s->cfg) ? "vip-keypad" : "");
-    gemu_display_add_input_port(display, &port);
+    gemu_monitor_register_input_port(s->monitor, &port);
     port.name = "keyboard";
     port.label = "ASCII keyboard";
     port.drivers = keyboards;
     port.arg = VIP_SOCKET_KEYBOARD;
     strcpy(port.driver, rca_vip_has_vp601(s->cfg) ? "vp601" : "");
-    gemu_display_add_input_port(display, &port);
-
-    GemuMediaDevice tape = { .name = "tape", .change = vip_tape_change, .eject = vip_tape_out };
-    tape.ud = s;
-    snprintf(tape.file, sizeof tape.file, "%s", s->tape.path);
-    gemu_display_add_media(display, &tape);
+    gemu_monitor_register_input_port(s->monitor, &port);
 }
 
 /* ── Run loop ─────────────────────────────────────────────────────────────── */
@@ -648,6 +881,23 @@ static void vip_present(RcaVipState *s, GemuDisplay *display) {
     s->draw_flag = false;
     const GemuBitmap *b = gemu_screen_render(s->core->screen);
     gemu_display_render_indexed(display, b->pix, b->pal, b->mask, b->width, b->height);
+}
+
+/* The monitor's commands for the run loop; true: quit. */
+static bool vip_monitor_poll(RcaVipState *s) {
+    GemuMonCmd cmd;
+    while ((cmd = gemu_monitor_poll(s->monitor)) != GEMU_MON_NONE) {
+        if (cmd == GEMU_MON_QUIT) {
+            if (!s->cfg->no_shutdown) return true;
+            gemu_monitor_shutdown_or_pause(s->monitor, true);
+        } else if (cmd == GEMU_MON_RESET) {
+            rca_vip_reset(s);
+        } else if (cmd == GEMU_MON_STEP) {
+            uint32_t n = gemu_monitor_step_count(s->monitor);
+            for (uint32_t i = 0; i < n; i++) vip_step_instruction(s);
+        }
+    }
+    return false;
 }
 
 void rca_machine_run(RcaVipState *s) {
@@ -663,7 +913,9 @@ void rca_machine_run(RcaVipState *s) {
         return;
     }
     s->display = display;
-    vip_attach(s, display);
+    gemu_display_set_monitor(display, s->monitor);
+    gemu_monitor_set_input_reset_cb(s->monitor, gemu_display_reset_input_bindings_ud, display);
+    gemu_monitor_start(s->monitor);
 
     GemuMachine *m = s->core->machine;
     uint32_t frames = 0, t0 = gemu_host_ms();
@@ -675,14 +927,17 @@ void rca_machine_run(RcaVipState *s) {
             rca_vip_reset(s);
         }
         vip_input(s, display, held);
+        if (vip_monitor_poll(s)) break;
+        bool paused = gemu_monitor_is_paused(s->monitor);
+        gemu_display_set_paused(display, paused);
 
-        if (!gemu_display_is_paused(display)) {
+        if (!paused) {
             vip_frame(s);
             frames++;
             vip_present(s, display);
             gemu_machine_pace(m, 0);
         } else {
-            vip_present(s, display);
+            vip_present(s, display);       /* (show monitor steps) */
             gemu_machine_pace_reset(m);
             gemu_beeper_off(&s->core->beeper);
             gemu_display_wait(display);
@@ -693,6 +948,7 @@ void rca_machine_run(RcaVipState *s) {
              (unsigned long)s->cpu->cycle_count, (unsigned long)s->cpu->insn_count);
     gemu_log("gemu-rca: %lu frames in %lu ms\n",
              (unsigned long)frames, (unsigned long)(gemu_host_ms() - t0));
+    gemu_monitor_stop(s->monitor);
     s->display = NULL;
     gemu_display_destroy(display);
 }

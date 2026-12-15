@@ -63,6 +63,7 @@ int chip8_setup(int argc, char *argv[]) {
 
     cfg.rom_path     = args.rom_path;
     cfg.display_type = args.display_type;
+    cfg.no_shutdown  = args.no_shutdown;
     cfg.display_scale = args.display_scale;
 
     for (int i = 0; i < nrem; i++) {

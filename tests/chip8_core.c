@@ -12,10 +12,7 @@
 #include <stdarg.h>
 
 /* ── The parts of GEMU it's built without ────────────────────────────────── */
-static void say(const char *fmt, va_list ap) { vprintf(fmt, ap); }
-void gemu_out(const char *fmt, ...) { va_list ap; va_start(ap, fmt); say(fmt, ap); va_end(ap); }
-void gemu_err(const char *fmt, ...) { va_list ap; va_start(ap, fmt); say(fmt, ap); va_end(ap); }
-void gemu_log(const char *fmt, ...) { (void)fmt; }
+#include "mon_stubs.inc"
 GemuDisplay *gemu_display_create(GemuDisplayType t, const GemuDisplayConfig *c) { (void)t; (void)c; return NULL; }
 void     gemu_display_destroy(GemuDisplay *d) { (void)d; }
 void     gemu_display_render_indexed(GemuDisplay *d, const uint8_t *px, const uint32_t *pal,
@@ -322,6 +319,37 @@ static void octo_checks(void) {
     free(out);
 }
 
+/* The monitor's session: its output (mon_text) against GEMU's. */
+static const char *const mon_golden[] = {
+#include "chip8_mon_golden.inc"
+};
+static unsigned mon_at;
+
+static void mon_note(const char *text) { mon_sink(NULL, text); }
+static void mon_flush(void) {
+    char *l = mon_text, *nl;
+    while ((nl = strchr(l, '\n')) != NULL) {
+        *nl = 0;
+        checks++;
+        if (mon_at >= sizeof mon_golden / sizeof mon_golden[0] || strcmp(l, mon_golden[mon_at]) != 0) {
+            printf("FAILED: monitor line %u\n  here %s\n  GEMU %s\n", mon_at + 1, l,
+                   mon_at < sizeof mon_golden / sizeof mon_golden[0] ? mon_golden[mon_at] : "(no more)");
+            exit(1);
+        }
+        mon_at++;
+        l = nl + 1;
+    }
+    memmove(mon_text, l, strlen(l) + 1);
+}
+static void mon_begin(Chip8Machine *s) { gemu_monitor_start(s->monitor); }
+static Chip8Config mon_cfg;
+static Chip8Machine *mon_create(const char *path) {
+    mon_cfg = config(path, CHIP8_DEFAULT_CPF);
+    return chip8_machine_create(&mon_cfg);
+}
+static void mon_step(Chip8Machine *s) { chip8_exec_single(s); }
+#include "chip8_monitor_script.inc"
+
 int main(void) {
     setbuf(stdout, NULL);
     FILE *f = fopen("CHIP8.CH8", "wb");
@@ -336,6 +364,8 @@ int main(void) {
     stray_checks();
     sound_checks();
     octo_checks();
+    mon_sessions();
+    CHECK(mon_at == sizeof mon_golden / sizeof mon_golden[0]);
     printf("chip8_core: %u checks passed\n", checks);
     return 0;
 }

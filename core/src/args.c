@@ -33,8 +33,10 @@ static void print_usage(const GemuArgsDef *def) {
     gemu_out("  %-16s   show-menubar=on|off (default on)\n", "  [,OPTION...]");
     gemu_out("  %-16s Window scale factor\n", "-scale N");
     gemu_out("  %-16s Draw every frame, even when running behind\n", "--no-frame-skips");
-    gemu_out("  %-16s Start paused\n", "-S");
+    gemu_out("  %-16s Pause/halt instead of exiting on monitor shutdown\n", "-no-shutdown");
+    gemu_out("  %-16s Start paused; \"cont\" runs, \"step N\" runs N instructions\n", "-S");
     gemu_out("  %-16s Name the VM: window title becomes \"GEMU (NAME)\"\n", "-name NAME");
+    gemu_out("  %-16s Monitor: stdio | vc | none (use -monitor ? for details)\n", "-monitor SPEC");
     gemu_out("  %-16s Write messages to FILE\n", "-D FILE");
     gemu_out("  %-16s Show this help\n", "-h, -help");
     if (def->extra_help && def->extra_help[0])
@@ -158,7 +160,8 @@ bool gemu_args_parse(int argc, char **argv,
     static const GemuDevDesc accels[] = {
         { "interpreter", "Interpret guest instructions one at a time" },
     };
-    static const char *const with_value[] = { "-M", "-cpu", "-vga", "-accel", "-display", "-scale", "-name" };
+    static const char *const with_value[] = { "-M", "-cpu", "-vga", "-accel", "-display", "-scale", "-name",
+                                          "-monitor" };
     *rem_argc = 0;
 
     for (int i = 1; i < argc; i++) {
@@ -178,7 +181,23 @@ bool gemu_args_parse(int argc, char **argv,
             print_usage(def);
             gemu_exit(0);
         } else if (strcmp(a, "-S") == 0) {
-            gemu_display_set_start_paused(true);
+            gemu_monitor_set_start_paused(true);
+        } else if (strcmp(a, "-no-shutdown") == 0) {
+            out->no_shutdown = true;
+        } else if (strcmp(a, "-monitor") == 0) {
+            if (is_help(v)) {
+                gemu_out("Monitor backends:\n"
+                         "  stdio   the monitor window, open from the start (Windows 3.1\n"
+                         "          programs have no console)\n"
+                         "  vc      the same\n"
+                         "  none    disable monitor\n"
+                         "Without -monitor, Ctrl+Alt+2 opens the monitor window.\n");
+                gemu_exit(0);
+            }
+            if (!gemu_monitor_set_default(v)) {
+                gemu_err("%s: unknown -monitor '%s' (try -monitor ?)\n", def->prog, v);
+                return false;
+            }
         } else if (strcmp(a, "--no-frame-skips") == 0 || strcmp(a, "-no-frame-skips") == 0) {
             gemu_display_set_frame_skip(false);
         } else if (strcmp(a, "-name") == 0) {

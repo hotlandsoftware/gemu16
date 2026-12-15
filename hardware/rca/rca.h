@@ -44,6 +44,7 @@ typedef struct RcaConfig {
     RcaCpuType      cpu;
     RcaVgaType      vga;
     RcaKeyboardType keyboard;        /* what's plugged in: Input changes it */
+    bool            no_shutdown;     /* -no-shutdown */
     RcaSoundHwType  sound_hw;
     GemuDisplayType display_type;
     int             display_scale;

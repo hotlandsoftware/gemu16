@@ -8,8 +8,9 @@
  *
  * Each family registers its supported devices and flags via GemuArgsDef.
  * gemu_args_parse() handles -M, -cpu, -vga, -accel, -display, -scale, -name, -S,
- * and -h (-D is main.c's).  GEMU's -vnc, -monitor, -drive and -nic
- * families of options aren't ported: they're unknown options here.
+ * -monitor, -no-shutdown and -h (-D is main.c's).  GEMU's -vnc, -gmp,
+ * -drive and -nic families of options aren't ported: they're unknown
+ * options here.
  * Family-specific flags (e.g. chip8's -hz) are returned unmodified in
  * rem_argv[0..(*rem_argc)-1]; rem_argv must have room for argc entries.
  */
@@ -54,6 +55,7 @@ typedef struct {
     const char     *accel;         /* NULL until -accel given (validated) */
     GemuDisplayType display_type;
     int             display_scale;
+    bool            no_shutdown;   /* -no-shutdown */
 } GemuArgs;
 
 /*

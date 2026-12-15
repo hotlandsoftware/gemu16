@@ -11,9 +11,7 @@
 #include <stdarg.h>
 
 /* ── The parts of GEMU it's built without ────────────────────────────────── */
-void gemu_out(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); }
-void gemu_err(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); }
-void gemu_log(const char *fmt, ...) { (void)fmt; }
+#include "mon_stubs.inc"
 void gemu_exit(int code) { exit(code); }
 uint32_t gemu_host_ms(void) { return 0; }
 void     gemu_sleep_ms(unsigned ms) { (void)ms; }
@@ -30,8 +28,6 @@ bool     gemu_display_reset_requested(const GemuDisplay *d) { (void)d; return fa
 void     gemu_display_clear_flags(GemuDisplay *d) { (void)d; }
 bool     gemu_display_is_paused(const GemuDisplay *d) { (void)d; return false; }
 void     gemu_display_set_input(GemuDisplay *d, const GemuDisplayConfig *c) { (void)d; (void)c; }
-void     gemu_display_add_media(GemuDisplay *d, const GemuMediaDevice *m) { (void)d; (void)m; }
-void     gemu_display_add_input_port(GemuDisplay *d, const GemuInputPort *p) { (void)d; (void)p; }
 
 /* A sound card that counts. */
 static unsigned played, stopped, last_ms;
@@ -71,6 +67,33 @@ static const uint8_t *pixels(RcaVipState *s, uint32_t *n, uint8_t *mask) {
 
 #define VIP_RUNS 60
 #include "vip_script.inc"
+
+/* The monitor's sessions: its output (mon_text) against GEMU's, a line at
+ * a time. */
+static const char *const mon_golden[] = {
+#include "vip_mon_golden.inc"
+};
+static unsigned mon_at;
+
+static void mon_note(const char *text) { mon_sink(NULL, text); }
+static void mon_flush(void) {
+    char *l = mon_text, *nl;
+    while ((nl = strchr(l, '\n')) != NULL) {
+        *nl = 0;
+        checks++;
+        if (mon_at >= sizeof mon_golden / sizeof mon_golden[0] || strcmp(l, mon_golden[mon_at]) != 0) {
+            printf("FAILED: monitor line %u\n  here %s\n  GEMU %s\n", mon_at + 1, l,
+                   mon_at < sizeof mon_golden / sizeof mon_golden[0] ? mon_golden[mon_at] : "(no more)");
+            exit(1);
+        }
+        mon_at++;
+        l = nl + 1;
+    }
+    memmove(mon_text, l, strlen(l) + 1);
+}
+static void mon_begin(RcaVipState *s) { gemu_monitor_start(s->monitor); }
+static void mon_reset(RcaVipState *s) { rca_vip_reset(s); }
+#include "vip_monitor_script.inc"
 
 static void state_checks(void) {
     RcaConfig c = vip_config(RCA_VGA_CDP1861, RCA_KEYBOARD_KEYPAD);
@@ -194,6 +217,8 @@ int main(void) {
     monitor_checks();
     sound_checks();
     rom_checks();
+    mon_sessions();
+    CHECK(mon_at == sizeof mon_golden / sizeof mon_golden[0]);
     printf("vip_core: %u checks passed\n", checks);
     return 0;
 }

@@ -6,7 +6,7 @@
  *
  * Alt or F10 puts focus on the menu bar, as in any Windows program, and so
  * does Ctrl+Shift+Tab, the SDL window's menu key.  Keys a machine binds,
- * Alt included, go to the machine.
+ * Alt included, go to the machine.  Ctrl+Alt+2 opens the monitor window.
  */
 #include "gemu_display_priv.h"
 #include "gemu/video_win16.h"
@@ -127,6 +127,12 @@ static bool on_message(void *ud, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRES
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
     case WM_KEYUP:   case WM_SYSKEYUP: {
         bool down = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
+        if (down && wp == '2' && ctrl_down() && GetKeyState(VK_MENU) < 0) {
+            /* the monitor, as QEMU's Ctrl+Alt+2 */
+            release_all_keys(b);
+            gemu_monitor_window_show(d->monitor);
+            return true;
+        }
         if (down && wp == VK_TAB && ctrl_down() && shift_down()) {
             /* the menu key, as in the SDL window */
             release_all_keys(b);
@@ -229,6 +235,12 @@ static void w16_ui_about(GemuDisplay *d) {
     W16Backend *b = d->backend;
     MessageBox(gemu_video_win16_window(b->video), gemu_display_about_text(), "About GEMU",
                MB_OK | MB_ICONINFORMATION);
+}
+
+static void w16_ui_message(GemuDisplay *d, const char *text) {
+    W16Backend *b = d->backend;
+    release_all_keys(b);
+    MessageBox(gemu_video_win16_window(b->video), text, "GEMU", MB_OK | MB_ICONEXCLAMATION);
 }
 
 static bool w16_ui_choose_file(GemuDisplay *d, const char *title, char *path, size_t len) {
@@ -343,6 +355,7 @@ GemuDisplay *gemu_display_win16_create(const GemuDisplayConfig *cfg) {
     d->ui_about        = w16_ui_about;
     d->ui_menus_changed = w16_ui_menus_changed;
     d->ui_choose_file  = w16_ui_choose_file;
+    d->ui_message      = w16_ui_message;
     d->ui_choose_item  = w16_ui_choose_item;
     d->ui_input_pages          = w16_ui_input_pages;
     d->ui_input_page_label     = w16_ui_input_page_label;

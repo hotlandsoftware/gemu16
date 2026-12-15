@@ -7,10 +7,18 @@
 typedef struct {
     Chip8State    c8;
     GemuExecutor *exec;
+    bool        (*stop_before)(void *ud);
+    void         *stop_ud;
     uint32_t      ran;
 } Cpu;
 
 Chip8State *gemu_chip8(GemuDevice *d) { return &((Cpu *)d->priv)->c8; }
+
+void gemu_chip8_set_stop_before(GemuDevice *d, bool (*fn)(void *ud), void *ud) {
+    Cpu *c = d->priv;
+    c->stop_before = fn;
+    c->stop_ud = ud;
+}
 
 #define M(member) (ok &= GEMU_STATE_MEMBER(d, "", s, member))
 static bool cpu_init(GemuDevice *d) {
@@ -52,11 +60,24 @@ const GemuDeviceType gemu_chip8_type = {
 };
 
 static uint32_t exec_run(void *ud, uint32_t budget) {
-    Cpu *c = ((GemuDevice *)ud)->priv;
+    GemuDevice *d = ud;
+    Cpu *c = d->priv;
     Chip8State *s = &c->c8;
     (void)budget;
     uint32_t limit = gemu_executor_budget(c->exec), n = 0;
     c->ran = 0;
+    if (c->stop_before) {
+        while (n < limit && !s->wait_key) {
+            if (c->stop_before(c->stop_ud)) {
+                gemu_machine_stop(d->machine);
+                return n;
+            }
+            if (!chip8_exec_one(s)) break;
+            n++;
+            c->ran = n;
+        }
+        return limit;
+    }
     while (n < limit && !s->wait_key) {
         GemuTb *tb = gemu_tb_lookup(&s->tb_cache, s->PC);
         if (!tb) tb = chip8_translate_block(s, s->PC);

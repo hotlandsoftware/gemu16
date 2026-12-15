@@ -15,6 +15,13 @@ static unsigned out_len;
 static char err_text[ERR_MAX];
 static unsigned err_len;
 static FILE *log_file;
+static void (*tap)(const char *s, bool err, void *ud);
+static void *tap_ud;
+
+void gemu_console_tap(void (*fn)(const char *s, bool err, void *ud), void *ud) {
+    tap = fn;
+    tap_ud = ud;
+}
 
 static void log_line(const char *s) {
     if (!log_file) return;
@@ -35,6 +42,7 @@ void gemu_out(const char *fmt, ...) {
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
     log_line(line);
+    if (tap) { tap(line, false, tap_ud); return; }
     if (!out_text && !(out_text = malloc(OUT_MAX))) return;
     for (const char *p = line; *p && out_len + 3 < OUT_MAX; p++) {
         if (*p == '\n') out_text[out_len++] = '\r';
@@ -49,6 +57,11 @@ void gemu_err(const char *fmt, ...) {
     vsnprintf(err_text + err_len, ERR_MAX - err_len, fmt, ap);
     va_end(ap);
     log_line(err_text + err_len);
+    if (tap) {
+        tap(err_text + err_len, true, tap_ud);
+        err_text[err_len] = 0;
+        return;
+    }
     err_len += (unsigned)strlen(err_text + err_len);
 }
 
@@ -59,6 +72,7 @@ void gemu_log(const char *fmt, ...) {
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
     log_line(line);
+    if (tap) tap(line, false, tap_ud);
 }
 
 /* ── The output window ───────────────────────────────────────────────────── */
