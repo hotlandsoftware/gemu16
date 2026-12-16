@@ -3,8 +3,9 @@
  *
  * A screen belongs to a device and has a bitmap filled by the device's update
  * callback.  16-bit: its pixels are palette indices of 8 bits (GEMU's are
- * ARGB), what gemu_display_render_indexed() takes, and it fits one segment
- * (65,500 pixels: 320x200, 224x288, 256x240).  Front ends show screens as the
+ * ARGB), what gemu_display_render_indexed() takes.  A bitmap of up to 65,500
+ * pixels (320x200, 224x288, 256x240) is one block, pix; a bigger one is kept
+ * in bands of rows (pix NULL).  Either way rows[y] is row y.  Front ends show screens as the
  * heads of a GemuDisplay; gemu_screen_render() gives them a finished frame.
  *
  * Timing, one of two ways:
@@ -34,7 +35,8 @@ typedef struct GemuLine   GemuLine;
 typedef struct GemuScreen GemuScreen;
 
 typedef struct {
-    uint8_t  *pix;           /* a pixel is pal[pix[i] & mask] */
+    uint8_t  *pix;           /* a pixel is pal[pix[i] & mask]; NULL over 65,500 pixels */
+    uint8_t **rows;          /* rows[y]: row y's pixels (always) */
     int       width, height;
     int       stride;        /* pixels from one row to the next: the width */
     const uint32_t *pal;     /* 0xFFRRGGBB */

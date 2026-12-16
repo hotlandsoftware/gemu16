@@ -290,9 +290,11 @@ void mos6502_step(Mos6502 *c) {
 
 uint32_t mos6502_run(Mos6502 *c, uint32_t n) {
     uint32_t c0 = c->cycle_count;
+    c->run_stop = false;
     while (c->cycle_count - c0 < n) {
         if (c->trap_on && c->PC == c->trap_pc) break;
         step(c);
+        if (c->run_stop) break;
     }
     if (c->cycle_count < c0) c->cycle_hi++;
     return c->cycle_count - c0;

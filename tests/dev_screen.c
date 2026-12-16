@@ -157,8 +157,19 @@ int main(void) {
     GemuScreen *mono = gemu_screen_new(pd, "mono");       /* a second one, elsewhere */
     CHECK(mono && gemu_screen_next(s) == mono);
     CHECK(gemu_screen_set_raw(mono, 16257000, 882, 0, 720, 370, 0, 350, false));
-    CHECK(!gemu_screen_set_size(mono, 720, 350));          /* more than a segment */
+    CHECK(gemu_screen_set_size(mono, 720, 350));           /* more than a segment: bands */
+    b = gemu_screen_render(mono);
+    CHECK(b && !b->pix && b->rows && b->height == 350 && b->stride == 720);
+    for (int y = 0; y < 350; y++) {                         /* every row its own, cleared */
+        CHECK(b->rows[y][0] == 0 && b->rows[y][719] == 0);
+        b->rows[y][0] = (uint8_t)y;
+    }
+    for (int y = 0; y < 350; y++)
+        CHECK(b->rows[y][0] == (uint8_t)y);
+    CHECK(!gemu_screen_set_size(mono, 720, 5000));
     CHECK(gemu_screen_set_size(mono, 720, 90));
+    b = gemu_screen_render(mono);
+    CHECK(b->pix && b->rows[89] == b->pix + 89 * 720);
     static const uint32_t ink[2] = { 0xFF102030UL, 0xFFFFCC00UL };
     CHECK(gemu_screen_set_size(s, 320, 200));
     GemuTime t0 = gemu_machine_time(m);

@@ -2,7 +2,8 @@
 # Open Watcom v2 (AUR: openwatcom-v2).
 #
 #   make                the emulator
-#   make check          the tests, 16-bit, in DOSBox-X (check-NAME: one of them)
+#   make check          the tests, 16-bit, in DOSBox-X (check-NAME: one of them;
+#                       check-kim1 in Windows 3.1, from $(WIN31)/WINDOWS)
 #   make install        copies it and the demos to $(DESTDIR) (default:
 #                       ~/dosbox-x/GEMU16, C:\GEMU16 in win31.conf)
 
@@ -12,6 +13,7 @@ export WATCOM
 export PATH := $(OWBIN):$(PATH)
 DESTDIR ?= $(HOME)/dosbox-x/GEMU16
 DOSBOX  ?= dosbox-x
+WIN31   ?= $(HOME)/dosbox-x
 
 WINC := $(WATCOM)/h;$(WATCOM)/h/win
 INCS := -i=core/include -i=core/src -i=cpu/chip8 -i=cpu/rca -i=vga/rca -i=hardware/rca \
@@ -27,10 +29,17 @@ RCA_SRCS := cpu/rca/cdp1802.c cpu/rca/cdp1802_dev.c vga/rca/cdp1861.c vga/rca/cd
             hardware/device/storage/tape.c hardware/device/audio/tone.c \
             hardware/machine/rca/rca_common.c
 MOS_SRCS := cpu/mos/mos6502.c cpu/mos/mos6502_dev.c hardware/device/controller/pia6821.c \
-            hardware/device/controller/pia6821_dev.c
+            hardware/device/controller/pia6821_dev.c hardware/device/controller/m6530.c \
+            hardware/device/controller/m6530_dev.c
+# (the OKI: not in the tests but 5 Clown's, which includes okim6295.c)
+OKI_SRCS := hardware/device/audio/okim6295.c hardware/device/audio/okim6295_state.c
 
-SRCS := src/main.c src/chip8_setup.c src/rca_setup.c src/mos_setup.c $(RCA_SRCS) $(MOS_SRCS) \
-        hardware/machine/mos/machine_apple1.c core/src/state_pages.c \
+SRCS := src/main.c src/chip8_setup.c src/rca_setup.c src/mos_setup.c $(RCA_SRCS) $(MOS_SRCS) $(OKI_SRCS) \
+        hardware/machine/mos/machine_apple1.c hardware/machine/mos/machine_mos.c hardware/machine/mos/machine_kim1.c \
+        hardware/machine/mos/machine_magicfly.c hardware/machine/mos/machine_5clown.c \
+        core/src/audio_out_win16.c \
+        core/src/state_pages.c \
+        hardware/device/terminal/vt100.c \
         hardware/machine/rca/machine_vip.c hardware/machine/rca/machine_studio2.c \
         hardware/machine/rca/machine_pecom.c hardware/machine/rca/machine_destroyer.c \
         hardware/romdb.c core/src/sha256.c \
@@ -61,8 +70,18 @@ RCA_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/rca_core.c $(RCA_SRCS) cor
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 MOS_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/mos_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c core/src/sha256.c hardware/romdb.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
+GEN_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/mosgen_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c \
+                 core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
+MF_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/magicfly_core.c $(MOS_SRCS) core/src/state_pages.c \
+                core/src/args.c core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
+# (Windows programs: GEMU.EXE's objects, and the test)
+FC_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/fiveclown_core.c $(MOS_SRCS) \
+                hardware/device/audio/okim6295_state.c core/src/state_pages.c \
+                core/src/args.c core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
+KIM_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/kim1_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c core/src/sha256.c hardware/romdb.c \
+                 core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 
-.PHONY: all check check-chip8 check-vip check-rca check-mos install clean
+.PHONY: all check check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown install clean
 .DELETE_ON_ERROR:
 all: bin/GEMU.EXE
 
@@ -82,7 +101,12 @@ $(RCA_MACHINE_OBJS): WINFLAGS += -zc -zt=32
 # ... and the Apple I's (its font, its help)
 MOS_MACHINE_OBJS := build/hardware/machine/mos/machine_apple1.obj build/src/mos_setup.obj
 $(MOS_MACHINE_OBJS): WINFLAGS += -zc -zt=32
-$(MON_TEST_SRCS:%.c=build/dos/%.obj) build/dos/tests/vip_core.obj build/dos/tests/chip8_core.obj build/dos/tests/rca_core.obj build/dos/tests/mos_core.obj: DOSFLAGS += -zc -zt=32
+build/tests/kim1_core.obj: WINFLAGS += -zc -zt=32
+$(MON_TEST_SRCS:%.c=build/dos/%.obj) build/dos/tests/vip_core.obj build/dos/tests/chip8_core.obj build/dos/tests/rca_core.obj build/dos/tests/mos_core.obj build/dos/tests/mosgen_core.obj: DOSFLAGS += -zc -zt=32
+# (its stand-ins, 40K, are far data: not in the code's segment)
+build/dos/tests/magicfly_core.obj: DOSFLAGS += -zt=32
+# (and 5 Clown's, 72K)
+build/tests/fiveclown_core.obj: WINFLAGS += -zt=32
 
 build/dos/%.obj: %.c $(HDRS) Makefile
 	@mkdir -p $(dir $@)
@@ -97,6 +121,18 @@ build/dos/tests/rca_core.obj: hardware/machine/rca/machine_studio2.c hardware/ma
                              tests/rca_script.inc tests/rca_standin.inc tests/rca_golden.inc
 build/dos/tests/mos_core.obj: hardware/machine/mos/machine_apple1.c tests/mon_stubs.inc \
                              tests/mos_script.inc tests/mos_standin.inc tests/mos_golden.inc
+build/dos/tests/mosgen_core.obj: hardware/machine/mos/machine_mos.c tests/mon_stubs.inc \
+                                tests/mosgen_script.inc tests/mosgen_standin.inc tests/mosgen_golden.inc
+build/dos/tests/magicfly_core.obj: hardware/machine/mos/machine_magicfly.c hardware/machine/mos/machine_magicfly.h \
+                                  tests/mon_stubs.inc tests/magicfly_script.inc tests/magicfly_standin.inc \
+                                  tests/magicfly_golden.inc
+build/tests/fiveclown_core.obj: hardware/machine/mos/machine_5clown.c hardware/machine/mos/machine_5clown.h \
+                                   hardware/device/audio/okim6295.c hardware/device/audio/okim6295.h \
+                                   tests/mon_stubs.inc tests/fiveclown_script.inc tests/fiveclown_standin.inc \
+                                   tests/fiveclown_golden.inc
+build/tests/kim1_core.obj: hardware/machine/mos/machine_kim1.c hardware/machine/mos/machine_kim1.h \
+                              hardware/mos/wozmon_rom.h tests/mon_stubs.inc \
+                              tests/kim1_script.inc tests/kim1_standin.inc tests/kim1_golden.inc
 
 build/gemu16.res: packaging/windows/gemu16.rc packaging/windows/gemu.ico
 	@mkdir -p build
@@ -116,7 +152,7 @@ bin/GEMU.EXE: $(OBJS) build/gemu16.res
 
 # The device core's tests, GEMU's own: tests/dev_NAME.c, each a program
 DEV_OBJS := $(DEV_SRCS:%.c=build/dos/%.obj)
-DEV_TESTS := device option line scheduler space screen state
+DEV_TESTS := device option line scheduler space screen state stream
 build/dos/tests/dev_%.obj: tests/dev_%.c tests/dev_env.h tests/dev_time.inc $(HDRS) Makefile
 	@mkdir -p $(dir $@)
 	INCLUDE='$(WATCOM)/h' $(OWBIN)/wcc $(DOSFLAGS) -fo=$@ $<
@@ -138,7 +174,21 @@ build/dos/RCATEST.EXE: $(RCA_TEST_OBJS)
 build/dos/MOSTEST.EXE: $(MOS_TEST_OBJS)
 	$(OWBIN)/wlink op q sys dos name $@ op stack=8192 $(patsubst %,file %,$(MOS_TEST_OBJS))
 
-check: check-chip8 check-vip check-rca check-mos $(DEV_TESTS:%=check-%)
+build/dos/GENTEST.EXE: $(GEN_TEST_OBJS)
+	$(OWBIN)/wlink op q sys dos name $@ op stack=8192 $(patsubst %,file %,$(GEN_TEST_OBJS))
+
+build/dos/MFTEST.EXE: $(MF_TEST_OBJS)
+	$(OWBIN)/wlink op q sys dos name $@ op stack=8192 $(patsubst %,file %,$(MF_TEST_OBJS))
+
+build/FCTEST.EXE: $(FC_TEST_OBJS)
+	$(OWBIN)/wlink op q sys windows name $@ op stack=16384,heapsize=4096 \
+	    $(patsubst %,file %,$(FC_TEST_OBJS)) library mmsystem, commdlg
+
+build/KIMTEST.EXE: $(KIM_TEST_OBJS)
+	$(OWBIN)/wlink op q sys windows name $@ op stack=16384,heapsize=4096 \
+	    $(patsubst %,file %,$(KIM_TEST_OBJS)) library mmsystem, commdlg
+
+check: check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown $(DEV_TESTS:%=check-%)
 check-chip8: build/dos/C8TEST.EXE
 	tests/run_dos.sh $(DOSBOX) build/dos/C8TEST.EXE
 check-vip: build/dos/VIPTEST.EXE
@@ -147,6 +197,14 @@ check-rca: build/dos/RCATEST.EXE
 	tests/run_dos.sh $(DOSBOX) build/dos/RCATEST.EXE
 check-mos: build/dos/MOSTEST.EXE
 	tests/run_dos.sh $(DOSBOX) build/dos/MOSTEST.EXE
+check-mosgen: build/dos/GENTEST.EXE
+	tests/run_dos.sh $(DOSBOX) build/dos/GENTEST.EXE
+check-magicfly: build/dos/MFTEST.EXE
+	tests/run_dos.sh $(DOSBOX) build/dos/MFTEST.EXE
+check-fiveclown: build/FCTEST.EXE
+	tests/run_win.sh $(DOSBOX) $(WIN31) build/FCTEST.EXE
+check-kim1: build/KIMTEST.EXE
+	tests/run_win.sh $(DOSBOX) $(WIN31) build/KIMTEST.EXE
 
 install: all
 	mkdir -p $(DESTDIR)

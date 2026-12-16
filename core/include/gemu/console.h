@@ -25,6 +25,21 @@ bool gemu_log_open(const char *path);    /* -D FILE */
  * ends it. */
 void gemu_console_tap(void (*fn)(const char *s, bool err, void *ud), void *ud);
 
+/* ── The terminal ────────────────────────────────────────────────────────────
+ * A machine with no window of its own (-M mos) runs in a console window, as
+ * GEMU runs in its terminal: what it writes shows as it comes, and what's
+ * typed is echoed and given to it a line at a time after Enter, as a
+ * terminal in cooked mode gives stdin.  Closing the window or Ctrl+C is the
+ * interrupt; Ctrl+Alt+2 opens the monitor (mon). */
+struct GemuMonitor;
+bool gemu_terminal_open(const char *title, struct GemuMonitor *mon);
+void gemu_terminal_close(void);
+void gemu_terminal_write(const unsigned char *p, unsigned n);
+int  gemu_terminal_read(void);          /* the next byte typed, -1: none yet */
+/* The window brought up to date (what was written since); false once it's
+ * been closed or interrupted. */
+bool gemu_terminal_poll(void);
+
 /* Shows what's been printed, and waits for the user to close it. */
 void gemu_console_show(void);
 /* gemu_console_show(), then exit(). */

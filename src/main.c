@@ -26,12 +26,17 @@ typedef struct {
 } MachineEntry;
 
 static const MachineEntry MACHINES[] = {
+    { "5clown", mos_setup, "Five Clown (1993) [working]" },
+    { "7mezzo", mos_setup, "7 e Mezzo (alias for magicfly) [working]" },
     { "altair2", rca_setup, "Cidelsa Altair II (1981)" },
     { "apollo80", rca_setup, "Academy Apollo 80 (1978) [working]" },
     { "apple1", mos_setup, "Apple I (1976)" },
     { "chip8", chip8_setup, "Generic CHIP-8 interpreter [working]" },
     { "cm1200", rca_setup, "Conic M-1200 (1978) (alias for studio2)" },
     { "destroyer", rca_setup, "Cidelsa Destroyer (1981)" },
+    { "kim1", mos_setup, "KIM-1 single-board computer (1976) [working]" },
+    { "magicfly", mos_setup, "Magic Fly [working]" },
+    { "mos", mos_setup, "Generic MOS 6502 machine (flat 64 KB) [preliminary]" },
     { "mpt02", rca_setup, "Victory MPT-02 (1978) (alias for studio2)" },
     { "mpt02j", rca_setup, "Hanimex MPT-02 (1978) (alias for studio2)" },
     { "mtc9016", rca_setup, "Mustang 9016 (1978) (alias for studio2)" },

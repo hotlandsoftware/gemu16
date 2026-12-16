@@ -293,6 +293,9 @@ static uint8_t apple1_normalize_key(uint8_t ch) {
 static void apple1_poll_input_devices(Apple1State *s) {
     if (s->display)
         apple1_display_poll(s);
+
+    GemuSerial *ser = s->cfg->serial;
+    if (ser) ser->poll(ser->ud);
 }
 
 /* The core screen's picture: the terminal, its cursor as the window last
@@ -324,6 +327,10 @@ static void apple1_poll_keyboard(Apple1State *s) {
     apple1_poll_input_devices(s);
     if (s->display && !apple1_key_waiting(s) && apple1_display_key_available(s->display))
         apple1_key_strobe(s, apple1_normalize_key(apple1_display_read_key(s->display)));
+
+    GemuSerial *ser = s->cfg->serial;
+    if (ser && !apple1_key_waiting(s) && ser->key_available(ser->ud))
+        apple1_key_strobe(s, apple1_normalize_key(ser->read_byte(ser->ud)));
 }
 
 static void apple1_write_display(Apple1State *s, uint8_t val) {
@@ -532,6 +539,10 @@ static void apple1_monitor_poll(Apple1State *s) {
     apple1_poll_input_devices(s);
     while (s->display && apple1_display_key_available(s->display))
         apple1_monitor_key(s, apple1_display_read_key(s->display));
+
+    GemuSerial *ser = s->cfg->serial;
+    while (ser && ser->key_available(ser->ud))
+        apple1_monitor_key(s, ser->read_byte(ser->ud));
 }
 
 static bool token_eq(const char *a, const char *b) {
@@ -1217,6 +1228,9 @@ void apple1_run(Apple1State *s, const MosConfig *cfg) {
 
     bool quit = false;
     while (!quit) {
+        GemuSerial *ser = s->cfg->serial;
+        if (ser && ser->should_quit(ser->ud))
+            break;
         if (s->display->quit || s->quit_requested)
             break;
         if (apple1_monitor_cmds(s, cfg))

@@ -174,26 +174,29 @@ static void apple1_checks(void) {
     Apple1State *s, *t;
     uint32_t hs, ht;
     mos_write("A1STAND.ROM", mos_standin_apple1, sizeof mos_standin_apple1);
+    /* (one machine at a time: two don't fit in DOS's memory with the test) */
     for (int pass = 0; pass < 2; pass++) {
+        uint32_t cyc[2], insn[2], h[2];
         c = a1_config();
         if (pass) a1_rom(&c, "A1STAND.ROM", 0xFF00, NULL);
-        s = apple1_create(&c);
-        t = apple1_create(&c);
-        CHECK(s && t);
-        CHECK(gemu_monitor_enqueue_command(t->monitor, pass ? "watch 1800" : "break e000"));
-        while (gemu_monitor_poll(t->monitor) != GEMU_MON_NONE) {}
-        for (int f = 0; f < 60; f++) {
-            if (f % 9 == 1) { a1_type(s, pass ? "XY" : keys[f / 9 % 2]); a1_type(t, pass ? "XY" : keys[f / 9 % 2]); }
-            a1_frame(s);
-            a1_frame(t);
+        for (int k = 0; k < 2; k++) {
+            s = apple1_create(&c);
+            CHECK(s);
+            if (k) {
+                CHECK(gemu_monitor_enqueue_command(s->monitor, pass ? "watch 1800" : "break e000"));
+                while (gemu_monitor_poll(s->monitor) != GEMU_MON_NONE) {}
+            }
+            for (int f = 0; f < 60; f++) {
+                if (f % 9 == 1) a1_type(s, pass ? "XY" : keys[f / 9 % 2]);
+                a1_frame(s);
+            }
+            CHECK(s->core->direct == !(k && pass));
+            a1_hash_state(s, &h[k]);
+            cyc[k] = s->cpu->cycle_count;
+            insn[k] = s->cpu->insn_count;
+            apple1_destroy(s);
         }
-        CHECK(t->core->direct == !pass && s->core->direct);
-        a1_hash_state(s, &hs);
-        a1_hash_state(t, &ht);
-        CHECK(hs == ht && s->cpu->cycle_count == t->cpu->cycle_count &&
-              s->cpu->insn_count == t->cpu->insn_count);
-        apple1_destroy(t);
-        apple1_destroy(s);
+        CHECK(h[0] == h[1] && cyc[0] == cyc[1] && insn[0] == insn[1]);
     }
 
     /* A state saved, run on, loaded into another machine: the same after */

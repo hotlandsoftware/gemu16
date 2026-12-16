@@ -12,6 +12,8 @@ struct GemuScreen {
     char         name[32];
     GemuScreen  *next;
     GemuBitmap   bmp;
+    uint8_t    **bands;             /* a bitmap over 65,500 pixels: its bands of rows */
+    int          n_bands;
     int          aspect_w, aspect_h;
     /* raw timing */
     uint32_t     pixel_hz;
@@ -80,14 +82,50 @@ GemuLine *gemu_screen_vblank(GemuScreen *s) { return s->vblank; }
 uint32_t gemu_screen_frame_number(const GemuScreen *s) { return s->frame; }
 GemuTime gemu_screen_frame_start(const GemuScreen *s) { return s->frame_start; }
 
-bool gemu_screen_set_size(GemuScreen *s, int w, int h) {
-    if (w <= 0 || h <= 0 || (uint32_t)w * (uint32_t)h > 65500UL)
-        return false;
-    uint8_t *p = calloc((size_t)w, (size_t)h);
-    if (!p)
-        return false;
+static void free_bitmap(GemuScreen *s) {
+    for (int i = 0; i < s->n_bands; i++)
+        free(s->bands[i]);
+    free(s->bands);
     free(s->bmp.pix);
-    s->bmp.pix = p;
+    free(s->bmp.rows);
+    s->bands = NULL;
+    s->n_bands = 0;
+    s->bmp.pix = NULL;
+    s->bmp.rows = NULL;
+}
+
+bool gemu_screen_set_size(GemuScreen *s, int w, int h) {
+    if (w <= 0 || h <= 0 || h > 4096)
+        return false;
+    free_bitmap(s);
+    s->bmp.width = s->bmp.stride = s->bmp.height = 0;
+    if (!(s->bmp.rows = malloc((size_t)h * sizeof(*s->bmp.rows))))
+        return false;
+    if ((uint32_t)w * (uint32_t)h <= 65500UL) {
+        if (!(s->bmp.pix = calloc((size_t)w, (size_t)h))) {
+            free_bitmap(s);
+            return false;
+        }
+        for (int y = 0; y < h; y++)
+            s->bmp.rows[y] = s->bmp.pix + (size_t)y * w;
+    } else {                        /* bands of rows, 60,000 bytes at most */
+        int band_rows = (int)(60000L / w);
+        int n = (h + band_rows - 1) / band_rows;
+        if (!(s->bands = calloc((size_t)n, sizeof(*s->bands)))) {
+            free_bitmap(s);
+            return false;
+        }
+        s->n_bands = n;
+        for (int i = 0; i < n; i++) {
+            int rows = h - i * band_rows < band_rows ? h - i * band_rows : band_rows;
+            if (!(s->bands[i] = calloc((size_t)rows, (size_t)w))) {
+                free_bitmap(s);
+                return false;
+            }
+            for (int r = 0; r < rows; r++)
+                s->bmp.rows[i * band_rows + r] = s->bands[i] + (size_t)r * w;
+        }
+    }
     s->bmp.width = s->bmp.stride = w;
     s->bmp.height = h;
     s->next_row = 0;
@@ -200,7 +238,7 @@ static void draw(GemuScreen *s, int end) {
 }
 
 void gemu_screen_update_partial(GemuScreen *s, int line) {
-    if (!s->bmp.pix || !s->update)
+    if (!s->bmp.rows || !s->update)
         return;
     if (line >= s->bmp.height)
         line = s->bmp.height - 1;
@@ -211,7 +249,7 @@ void gemu_screen_update_partial(GemuScreen *s, int line) {
 }
 
 const GemuBitmap *gemu_screen_render(GemuScreen *s) {
-    if (s->bmp.pix && s->update && s->next_row < s->bmp.height) {
+    if (s->bmp.rows && s->update && s->next_row < s->bmp.height) {
         draw(s, s->bmp.height);                 /* not kept: drawn fresh next time too */
     }
     return &s->bmp;
@@ -221,7 +259,7 @@ GemuScreen *gemu_screen_first(GemuMachine *m) { return m->screens; }
 GemuScreen *gemu_screen_next(GemuScreen *s) { return s->next; }
 
 static void free_screen(GemuScreen *s) {
-    free(s->bmp.pix);
+    free_bitmap(s);
     free(s);
 }
 

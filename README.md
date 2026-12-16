@@ -8,7 +8,8 @@ On Linux, with [Open Watcom v2](https://github.com/open-watcom/open-watcom-v2)
 in `/opt/watcom` (Arch: `yay -S openwatcom-v2`; elsewhere, set `WATCOM`):
 ```
 make            # bin/GEMU.EXE
-make check      # the tests, 16-bit, in DOSBox-X
+make check      # the tests, 16-bit, in DOSBox-X (some in Windows 3.1 there:
+                # WIN31=..., the directory with its WINDOWS, ~/dosbox-x by default)
 make install    # to ~/dosbox-x/GEMU16 (C:\GEMU16 there); DESTDIR=... for elsewhere
 ```
 
@@ -26,6 +27,21 @@ make install    # to ~/dosbox-x/GEMU16 (C:\GEMU16 there); DESTDIR=... for elsewh
   runs GEMU's own small monitor; `-rom 0xFF00:WOZMON.ROM` runs the Woz monitor.
   `-tape FILE` (or `-tape ADDR:FILE`) loads a program into RAM, at $0280 if no
   address is given. `GEMU -M apple1`
+- `kim1`: MOS KIM-1 (1976): the panel's LEDs and keypad in the window, its TTY
+  as `-device vt100` (a second window), and `-device wozmon`. `-tape FILE` is
+  the cassette for the monitor's SAVE and LOAD: binary, or WAV (.WAV).
+  `GEMU -M kim1 -rom C:\ROMS\KIM1`
+- `magicfly`: Magic Fly, and `7mezzo` (7 e Mezzo): one 6502, a 1-bit DAC
+  (`-soundhw none` to silence it), DIP switches as `-M magicfly,dsw=0x7F`.
+  `GEMU -M magicfly -rom C:\ROMS\MAGICFLY`
+- `5clown`: IGS Five Clown (1993): two 6502s, the OKI MSM6295's samples (with
+  its ROM), DIP switches as `-M 5clown,dip2=0xC7` (`dip1` to `dip4`). The
+  AY-3-8910 is a stub, as in GEMU. `GEMU -M 5clown -rom C:\ROMS\5CLOWN`
+- `mos`: GEMU's generic 6502 machine: RAM, ROM, a timer and a serial port
+  (`-device vt100`). `GEMU -M mos -rom 0xF000:TEST.ROM`
+
+Arcade machines keep their NVRAM beside GEMU.EXE (MAGICFLY.NVR, 7MEZZO.NVR,
+5CLOWN.NVR).
 
 `-rom DIR` finds a machine's ROMs in a directory by their contents (names don't
 matter; no zip files); with no ROMs, GEMU lists the ones it knows. `-mode pal`

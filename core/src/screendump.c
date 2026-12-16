@@ -8,13 +8,14 @@
 
 typedef struct {
     const uint8_t  *px;
+    const uint8_t *const *rows;   /* row y at rows[y], if not NULL (px isn't used) */
     const uint32_t *pal;          /* NULL: mono, any non-zero pixel white */
     unsigned        mask;
     int             w, h;
 } Picture;
 
 static void row_rgb(const Picture *p, int y, uint8_t *rgb) {
-    const uint8_t *s = p->px + (long)y * p->w;
+    const uint8_t *s = p->rows ? p->rows[y] : p->px + (long)y * p->w;
     for (int x = 0; x < p->w; x++) {
         uint32_t c = p->pal ? p->pal[s[x] & p->mask] : (s[x] ? 0xFFFFFFUL : 0);
         rgb[x * 3 + 0] = (uint8_t)(c >> 16);
@@ -163,7 +164,7 @@ static bool dump(const char *path, const Picture *p) {
 }
 
 bool gemu_screendump_mono(const char *path, const uint8_t *pixels, int w, int h) {
-    Picture p = { NULL, NULL, 0, 0, 0 };
+    Picture p = { NULL, NULL, NULL, 0, 0, 0 };
     p.px = pixels;
     p.w = w;
     p.h = h;
@@ -172,8 +173,19 @@ bool gemu_screendump_mono(const char *path, const uint8_t *pixels, int w, int h)
 
 bool gemu_screendump_indexed(const char *path, const uint8_t *px, const uint32_t *pal,
                              unsigned mask, int w, int h) {
-    Picture p = { NULL, NULL, 0, 0, 0 };
+    Picture p = { NULL, NULL, NULL, 0, 0, 0 };
     p.px = px;
+    p.pal = pal;
+    p.mask = mask;
+    p.w = w;
+    p.h = h;
+    return dump(path, &p);
+}
+
+bool gemu_screendump_indexed_rows(const char *path, const uint8_t *const *rows,
+                                  const uint32_t *pal, unsigned mask, int w, int h) {
+    Picture p = { NULL, NULL, NULL, 0, 0, 0 };
+    p.rows = rows;
     p.pal = pal;
     p.mask = mask;
     p.w = w;

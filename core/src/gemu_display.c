@@ -35,6 +35,7 @@ void gemu_input_set_init(GemuInputSet *s, const GemuDisplayConfig *cfg) {
     s->actions = cfg->actions;
     s->n_actions = cfg->n_actions;
     s->ini_section = cfg->ini_section;
+    s->no_rebind = cfg->no_rebind;
     if (cfg->pages && cfg->n_pages > 0) {
         s->pages = cfg->pages;
         s->n_pages = cfg->n_pages;
@@ -42,7 +43,7 @@ void gemu_input_set_init(GemuInputSet *s, const GemuDisplayConfig *cfg) {
 }
 
 int gemu_input_page_count(const GemuInputSet *s) {
-    if (!s->n_actions || !s->ini_section) return 0;
+    if (!s->n_actions || !s->ini_section || s->no_rebind) return 0;
     return s->n_pages > 0 ? s->n_pages : 1;
 }
 
@@ -130,7 +131,14 @@ static bool draw_this_frame(GemuDisplay *d) {
 void gemu_display_render_indexed(GemuDisplay *d, const uint8_t *px, const uint32_t *pal,
                                  unsigned mask, int w, int h) {
     if (!d || !px || !pal) return;
-    d->do_take_indexed(d, px, pal, mask, w, h);
+    d->do_take_indexed(d, px, NULL, pal, mask, w, h);
+    if (draw_this_frame(d)) d->do_draw(d);
+}
+
+void gemu_display_render_indexed_rows(GemuDisplay *d, const uint8_t *const *rows,
+                                      const uint32_t *pal, unsigned mask, int w, int h) {
+    if (!d || !rows || !pal) return;
+    d->do_take_indexed(d, NULL, rows, pal, mask, w, h);
     if (draw_this_frame(d)) d->do_draw(d);
 }
 
@@ -142,6 +150,10 @@ uint32_t gemu_display_poll(GemuDisplay *d) {
         d->do_draw(d);
     }
     d->held_prev = d->held;
+    d->pointer.rel_x = 0;
+    d->pointer.rel_y = 0;
+    d->pointer.pressed = false;
+    d->pointer.right_pressed = false;
     d->held = d->do_poll(d);
     d->last_pressed = d->held & ~d->held_prev;
     if (d->paused != d->paused_title) {
@@ -188,6 +200,14 @@ void gemu_display_reset_input_bindings_ud(void *ud) {
 }
 
 uint32_t gemu_display_last_pressed(const GemuDisplay *d) { return d->last_pressed; }
+
+GemuPointerState gemu_display_get_pointer(const GemuDisplay *d) {
+    GemuPointerState none;
+    if (d) return d->pointer;
+    memset(&none, 0, sizeof none);
+    none.x = none.y = -1;
+    return none;
+}
 
 void gemu_display_wait(GemuDisplay *d) {
     /* what came before this call was handled without the machine seeing it */

@@ -7,6 +7,20 @@
 #include "gemu/dev/line.h"
 #include "gemu/dev/state.h"
 
+/* stream.c's mixer */
+typedef struct {
+    uint32_t  rate;
+    unsigned  channels;
+    void    (*sink)(void *ud, const float *samples, size_t frames);
+    void     *sink_ud;
+    uint64_t  out_pos;          /* output samples made (an absolute index) */
+    bool      synced;
+    float    *mix;
+    size_t    mix_cap;
+    FILE     *wav;
+    uint64_t  wav_frames;
+} GemuMixer;
+
 /* line.c's part of the machine */
 typedef struct {
     GemuLine   *outs;
@@ -113,6 +127,8 @@ struct GemuMachine {
     GemuSched   sched;
     GemuLines   lines;
     struct GemuScreen *screens;   /* screen.c: in the order made */
+    struct GemuStream *streams;   /* stream.c: in the order made */
+    GemuMixer   mixer;
     unsigned    load_epoch;       /* state.c: marks what a load has matched */
 };
 
@@ -165,3 +181,11 @@ bool gemu_lines_state_load(GemuMachine *m, GemuStateReader *r, bool apply, unsig
 /* screen.c: drop a device's screens (on destroy), and all of them. */
 void gemu_screens_remove_device(GemuDevice *d);
 void gemu_screens_free_all(GemuMachine *m);
+/* stream.c: drop a device's streams (on destroy), and all of them. */
+void gemu_streams_remove_device(GemuDevice *d);
+void gemu_streams_free_all(GemuMachine *m);
+/* After a load: every stream and the mixer start again from now. */
+void gemu_streams_after_load(GemuMachine *m);
+/* scheduler.c: a * b / c exactly (c not 0; GEMU's 128-bit arithmetic),
+ * saturating at 2^64 - 1; *rem (if not NULL): the remainder. */
+uint64_t gemu_muldiv_rem(uint64_t a, uint32_t b, uint32_t c, uint32_t *rem);

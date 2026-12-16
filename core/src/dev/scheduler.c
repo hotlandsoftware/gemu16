@@ -107,6 +107,14 @@ static uint64_t cycles(uint32_t hz, GemuTime t, bool *rest) {
     return value(u);
 }
 
+uint64_t gemu_muldiv_rem(uint64_t a, uint32_t b, uint32_t c, uint32_t *rem) {
+    uint16_t u[DIGITS];
+    mul(u, a, b);
+    uint32_t r = divide(u, c);
+    if (rem) *rem = r;
+    return value(u);
+}
+
 uint64_t gemu_cycles_in(uint32_t hz, GemuTime t) {
     bool rest;
     return cycles(hz, t, &rest);

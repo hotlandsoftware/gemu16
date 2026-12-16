@@ -32,14 +32,27 @@ typedef struct {
     int         n_actions;
 } GemuInputPage;
 
+/* ── Pointer state (light-gun / mouse) ───────────────────────────────────── */
+typedef struct {
+    int  x, y;      /* position in logical (framebuffer) pixels; -1 if outside */
+    int  rel_x, rel_y; /* relative motion accumulated during the latest poll */
+    bool button;
+    bool pressed;   /* true for one poll when the primary button went down */
+    bool right_button;
+    bool right_pressed; /* true for one poll when the secondary button went down */
+} GemuPointerState;
+
 typedef struct {
     /* Window / framebuffer (the title comes from gemu_window_title()) */
     int                  fb_width, fb_height; /* logical pixel dimensions */
     int                  scale;               /* 0: as small as still fits the menus */
+    int                  window_width;        /* override window width  (0 = fb_width*scale) */
+    int                  window_height;       /* override window height (0 = fb_height*scale) */
     int                  aspect_w, aspect_h;  /* shape the picture is shown at; 0 = square pixels */
     const GemuActionDef *actions;
     int                  n_actions;
     const char          *ini_section; /* GEMU.INI section, e.g. "nes-controller" */
+    bool                 no_rebind;   /* the keys are bound, but the Input menu has no page */
     const GemuInputPage *pages;       /* NULL: one page, named as ini_section */
     int                  n_pages;
 } GemuDisplayConfig;
@@ -58,12 +71,18 @@ void         gemu_display_set_input(GemuDisplay *d, const GemuDisplayConfig *cfg
  * px and pal may change after the call. */
 void         gemu_display_render_indexed(GemuDisplay *d, const uint8_t *px, const uint32_t *pal,
                                          unsigned mask, int w, int h);
+/* The same, for a picture of more than 64 KB: row y is rows[y]. */
+void         gemu_display_render_indexed_rows(GemuDisplay *d, const uint8_t *const *rows,
+                                              const uint32_t *pal, unsigned mask, int w, int h);
 
 /* Handle the window's messages.  Call once per emulated frame; returns the
  * currently held action bits. */
 uint32_t     gemu_display_poll(GemuDisplay *d);
 /* Actions that went up→down since the previous poll. */
 uint32_t     gemu_display_last_pressed(const GemuDisplay *d);
+/* The mouse in framebuffer pixel coordinates (x/y -1 when it's outside the
+ * picture), as of the last poll. */
+GemuPointerState gemu_display_get_pointer(const GemuDisplay *d);
 /* Let the other programs have the CPU until a message comes for us: for a
  * paused machine. */
 void         gemu_display_wait(GemuDisplay *d);

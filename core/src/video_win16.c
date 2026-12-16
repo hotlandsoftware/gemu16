@@ -5,7 +5,8 @@
  * As there, GEMU scales the frame itself (nearest neighbour), only the part
  * that changed, a strip of rows at a time, and gives GDI strips that need no
  * stretching.  The strips are 8-bit DIBs, stored bottom row first (3.1 has no
- * top-down DIBs), and never pass 64 KB.
+ * top-down DIBs), and never pass 64 KB.  The frame is kept in bands of rows,
+ * each in a segment of its own, so it may be bigger than 64 KB.
  */
 #include "gemu/video_win16.h"
 #include "gemu/console.h"
@@ -22,7 +23,9 @@ struct GemuVideoWin16 {
     int       width, height;       /* framebuffer geometry */
     int       aspect_w, aspect_h;
     int       want_w, want_h;      /* picture size asked for (client area) */
-    uint8_t  *fb;                  /* the latest frame: palette indices */
+    uint8_t **fb;                  /* the latest frame: palette indices, row y at fb[y] */
+    uint8_t **bands;               /* ... in bands of rows that fit a segment each */
+    int       n_bands;
     int       fb_w, fb_h;
     unsigned  mask;
     struct {                       /* the BITMAPINFO of a strip */
@@ -117,7 +120,7 @@ static void draw_area(GemuVideoWin16 *v, HDC dc, int sx0, int sy0, int sx1, int 
                 continue;
             }
             last_sy = sy;
-            const uint8_t *in = v->fb + (size_t)sy * v->fb_w;
+            const uint8_t *in = v->fb[sy];
             for (int i = 0; i < cols; i++) out[i] = in[xmap[i]] & m;
         }
         v->bmi.h.biWidth  = stride;
@@ -167,24 +170,52 @@ static bool set_palette(GemuVideoWin16 *v, const uint32_t *pal, unsigned mask) {
     return changed;
 }
 
-void gemu_video_win16_take_indexed(GemuVideoWin16 *v, const uint8_t *px, const uint32_t *pal,
+static void free_fb(GemuVideoWin16 *v) {
+    for (int i = 0; i < v->n_bands; i++) free(v->bands[i]);
+    free(v->bands);
+    free(v->fb);
+    v->bands = NULL;
+    v->fb = NULL;
+    v->n_bands = 0;
+    v->fb_w = v->fb_h = 0;
+}
+
+/* The frame's storage for w x h: bands of rows of at most 60,000 bytes. */
+static bool alloc_fb(GemuVideoWin16 *v, int w, int h) {
+    free_fb(v);
+    int band_rows = (int)(60000L / w);
+    int n = (h + band_rows - 1) / band_rows;
+    v->fb = malloc((size_t)h * sizeof(*v->fb));
+    v->bands = calloc((size_t)n, sizeof(*v->bands));
+    if (!v->fb || !v->bands) { free_fb(v); return false; }
+    v->n_bands = n;
+    for (int i = 0; i < n; i++) {
+        int rows = h - i * band_rows < band_rows ? h - i * band_rows : band_rows;
+        if (!(v->bands[i] = malloc((size_t)rows * w))) { free_fb(v); return false; }
+        for (int r = 0; r < rows; r++)
+            v->fb[i * band_rows + r] = v->bands[i] + (size_t)r * w;
+    }
+    v->fb_w = w;
+    v->fb_h = h;
+    return true;
+}
+
+void gemu_video_win16_take_indexed(GemuVideoWin16 *v, const uint8_t *px,
+                                   const uint8_t *const *rows, const uint32_t *pal,
                                    unsigned mask, int w, int h) {
-    if (!v || !px || !pal || w <= 0 || h <= 0 || (long)w * h > 65000L) return;
+    if (!v || (!px && !rows) || !pal || w <= 0 || h <= 0 || h > 4096) return;
+    if (!rows && (long)w * h > 65000L) return;
     mask &= 0xFFu;
-    size_t size = (size_t)w * h;
     bool resized = (w != v->fb_w || h != v->fb_h);
     if (resized) {
-        uint8_t *p = realloc(v->fb, size);
-        if (!p) return;
-        v->fb = p;
-        v->fb_w = w;
-        v->fb_h = h;
+        if (!alloc_fb(v, w, h)) return;
         v->sc_valid = false;
         v->pend_x1 = -1;
         InvalidateRect(v->hwnd, NULL, FALSE);
     }
     if (set_palette(v, pal, mask) || resized) {
-        memcpy(v->fb, px, size);
+        for (int y = 0; y < h; y++)
+            memcpy(v->fb[y], rows ? rows[y] : px + (size_t)y * w, (size_t)w);
         v->pend_x0 = 0; v->pend_y0 = 0;
         v->pend_x1 = w - 1; v->pend_y1 = h - 1;
         return;
@@ -192,8 +223,8 @@ void gemu_video_win16_take_indexed(GemuVideoWin16 *v, const uint8_t *px, const u
     /* What changed since the last frame, added to what's waiting */
     if (v->pend_x1 < 0) { v->pend_x0 = w; v->pend_y0 = h; v->pend_y1 = -1; }
     for (int y = 0; y < h; y++) {
-        const uint8_t *in = px + (size_t)y * w;
-        uint8_t *old = v->fb + (size_t)y * w;
+        const uint8_t *in = rows ? rows[y] : px + (size_t)y * w;
+        uint8_t *old = v->fb[y];
         if (!memcmp(in, old, (size_t)w)) continue;
         int l = 0, r = w - 1;
         while (in[l] == old[l]) l++;
@@ -333,7 +364,7 @@ void gemu_video_win16_destroy(GemuVideoWin16 *v) {
         SetWindowLong(v->hwnd, 0, 0L);
         DestroyWindow(v->hwnd);
     }
-    free(v->fb);
+    free_fb(v);
     free(v->strip);
     free(v->xmap);
     free(v);

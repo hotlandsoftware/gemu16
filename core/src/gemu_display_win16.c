@@ -42,6 +42,8 @@ typedef struct W16Backend {
     GemuKey fresh[W16_MAX_HELD], late_up[W16_MAX_HELD];
     int n_fresh, n_late_up;
     uint32_t held_bits;
+    int      fb_w, fb_h;       /* the picture's pixels, for the pointer's */
+    int      mouse_x, mouse_y; /* the last client position (-1: none yet) */
 } W16Backend;
 
 /* ── Binding table ───────────────────────────────────────────────────────── */
@@ -109,6 +111,33 @@ static void release_all_keys(W16Backend *b) {
     b->held_bits = 0;
 }
 
+/* ── Pointer ─────────────────────────────────────────────────────────────── */
+
+static void pointer_update(W16Backend *b, int x, int y, bool button, bool pressed,
+                           bool right_button, bool right_pressed) {
+    GemuDisplay *d = b->parent;
+    if (b->mouse_x >= 0) {
+        d->pointer.rel_x += x - b->mouse_x;
+        d->pointer.rel_y += y - b->mouse_y;
+    }
+    b->mouse_x = x;
+    b->mouse_y = y;
+    d->pointer.button = button;
+    d->pointer.pressed = d->pointer.pressed || pressed;
+    d->pointer.right_button = right_button;
+    d->pointer.right_pressed = d->pointer.right_pressed || right_pressed;
+    int px, py, aw, ah;
+    gemu_video_win16_picture_rect(b->video, &px, &py, &aw, &ah);
+    x -= px;
+    y -= py;
+    if (aw <= 0 || ah <= 0 || x < 0 || y < 0 || x >= aw || y >= ah) {
+        d->pointer.x = d->pointer.y = -1;
+        return;
+    }
+    d->pointer.x = (int)((long)x * b->fb_w / aw);
+    d->pointer.y = (int)((long)y * b->fb_h / ah);
+}
+
 /* ── Window messages ─────────────────────────────────────────────────────── */
 
 static bool ctrl_down(void)  { return GetKeyState(VK_CONTROL) < 0; }
@@ -162,6 +191,21 @@ static bool on_message(void *ud, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRES
         release_all_keys(b);         /* no key stuck down while we can't see it go up */
         return false;
 
+    case WM_MOUSEMOVE:
+        pointer_update(b, (short)LOWORD(lp), (short)HIWORD(lp),
+                       (wp & MK_LBUTTON) != 0, false, (wp & MK_RBUTTON) != 0, false);
+        return true;
+
+    case WM_LBUTTONDOWN: case WM_RBUTTONDOWN:
+    case WM_LBUTTONUP:   case WM_RBUTTONUP:
+        /* held, the mouse is ours outside the window too: its release comes */
+        if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) SetCapture(hwnd);
+        else if (!(wp & (MK_LBUTTON | MK_RBUTTON))) ReleaseCapture();
+        pointer_update(b, (short)LOWORD(lp), (short)HIWORD(lp),
+                       (wp & MK_LBUTTON) != 0, msg == WM_LBUTTONDOWN,
+                       (wp & MK_RBUTTON) != 0, msg == WM_RBUTTONDOWN);
+        return true;
+
     case WM_INITMENUPOPUP:
         return HIWORD(lp) == 0 && gemu_menubar_win16_init_popup(b->menubar, (HMENU)wp);
 
@@ -173,10 +217,10 @@ static bool on_message(void *ud, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRES
 
 /* ── Backend callbacks ───────────────────────────────────────────────────── */
 
-static void w16_do_take_indexed(GemuDisplay *d, const uint8_t *px, const uint32_t *pal,
-                                unsigned mask, int w, int h) {
+static void w16_do_take_indexed(GemuDisplay *d, const uint8_t *px, const uint8_t *const *rows,
+                                const uint32_t *pal, unsigned mask, int w, int h) {
     W16Backend *b = d->backend;
-    gemu_video_win16_take_indexed(b->video, px, pal, mask, w, h);
+    gemu_video_win16_take_indexed(b->video, px, rows, pal, mask, w, h);
 }
 
 static void w16_do_draw(GemuDisplay *d) {
@@ -319,6 +363,10 @@ GemuDisplay *gemu_display_win16_create(const GemuDisplayConfig *cfg) {
     GemuDisplay *d = calloc(1, sizeof(*d));
     if (!b || !d) { free(b); free(d); return NULL; }
     b->parent = d;
+    b->fb_w = cfg->fb_width > 0 ? cfg->fb_width : 1;
+    b->fb_h = cfg->fb_height > 0 ? cfg->fb_height : 1;
+    b->mouse_x = b->mouse_y = -1;
+    d->pointer.x = d->pointer.y = -1;
 
     /* Window size as GEMU's: 1x unless -scale asks for more - but at least
      * W16_MIN_WIDTH wide, room for the menu bar (CHIP-8's 64x32 at 1x
@@ -343,6 +391,8 @@ GemuDisplay *gemu_display_win16_create(const GemuDisplayConfig *cfg) {
     spec.window_height = h * scale;
     if (cfg->aspect_w > 0 && cfg->aspect_h > 0)
         spec.window_height = (int)((long)spec.window_width * cfg->aspect_h / cfg->aspect_w);
+    if (cfg->window_width > 0)  spec.window_width  = cfg->window_width;
+    if (cfg->window_height > 0) spec.window_height = cfg->window_height;
     spec.aspect_w      = cfg->aspect_w;
     spec.aspect_h      = cfg->aspect_h;
     spec.on_message    = on_message;

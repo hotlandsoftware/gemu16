@@ -11,6 +11,7 @@ struct GemuDisplay {
     uint32_t held;          /* currently-held action bits                    */
     uint32_t held_prev;     /* held bits at start of last poll()             */
     uint32_t last_pressed;  /* bits that went up→down this frame             */
+    GemuPointerState pointer;   /* the mouse (the backend's, from poll to poll) */
 
     /* Lifecycle flags */
     bool quit;
@@ -45,7 +46,8 @@ struct GemuDisplay {
     void (*do_set_input)(struct GemuDisplay *, const GemuDisplayConfig *cfg);
 
     /* Backend vtable */
-    void     (*do_take_indexed)(struct GemuDisplay *, const uint8_t *px, const uint32_t *pal,
+    void     (*do_take_indexed)(struct GemuDisplay *, const uint8_t *px,
+                                const uint8_t *const *rows, const uint32_t *pal,
                                 unsigned mask, int w, int h);
     void     (*do_draw)     (struct GemuDisplay *);   /* what's been taken in since the last */
     uint32_t (*do_poll)     (struct GemuDisplay *);   /* returns new held mask */
@@ -82,6 +84,7 @@ typedef struct {
     const char          *ini_section;
     const GemuInputPage *pages;
     int                  n_pages;
+    bool                 no_rebind;   /* no page, the keys as they are */
 } GemuInputSet;
 
 /* From the display config.  Without a section to keep them in, the keys are

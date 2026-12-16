@@ -12,8 +12,8 @@ typedef struct Apple1Display Apple1Display;
 struct Apple1Core;
 
 /* GEMU's, but for 16 bits: the memory is a segment of its own, the ROM map
- * a bit per address, and GEMU's serial terminal and curses aren't here (the
- * window is the terminal). */
+ * a bit per address, and curses isn't here (the window is the terminal).
+ * A serial terminal (-device vt100) types into it, as in GEMU's window. */
 typedef struct Apple1State {
     struct Apple1Core *core;   /* the core machine */
     Mos6502         *cpu;      /* the cpu device's */

@@ -35,8 +35,10 @@ GemuVideoWin16 *gemu_video_win16_create(const GemuVideoWin16Spec *spec);
 void            gemu_video_win16_destroy(GemuVideoWin16 *v);
 
 /* Take a frame in (what changed is noted): pixel i is pal[px[i] & mask],
- * an ARGB colour (mask < 256).  At most 64 KB of pixels. */
-void gemu_video_win16_take_indexed(GemuVideoWin16 *v, const uint8_t *px, const uint32_t *pal,
+ * an ARGB colour (mask < 256).  px holds at most 64 KB of pixels; a bigger
+ * picture comes as rows (rows[y]: row y's w pixels; px is then ignored). */
+void gemu_video_win16_take_indexed(GemuVideoWin16 *v, const uint8_t *px,
+                                   const uint8_t *const *rows, const uint32_t *pal,
                                    unsigned mask, int w, int h);
 /* Draw what's been taken in since the last draw. */
 void gemu_video_win16_draw(GemuVideoWin16 *v);

@@ -65,13 +65,16 @@ typedef struct Mos6502 {
 
     uint16_t trap_pc;     /* mos6502_run() stops before an instruction here ... */
     bool     trap_on;     /* ... if this is set */
+    bool     run_stop;    /* set during mos6502_run() (by a device the CPU wrote
+                             to): it stops after this instruction */
 } Mos6502;
 
 void mos6502_init (Mos6502 *cpu);
 void mos6502_reset(Mos6502 *cpu);
 void mos6502_step (Mos6502 *cpu);
-/* Instructions until n cycles have gone by (the last may go past), or
- * before one at trap_pc (trap_on).  Returns the cycles that went by. */
+/* Instructions until n cycles have gone by (the last may go past), before
+ * one at trap_pc (trap_on), or after one that set run_stop.  Returns the
+ * cycles that went by. */
 uint32_t mos6502_run(Mos6502 *cpu, uint32_t n);
 /* GEMU's 64-bit counts. */
 uint64_t mos6502_cycles(const Mos6502 *cpu);

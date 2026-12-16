@@ -1,6 +1,11 @@
 #include "mos6502cfg.h"
+#include "machine_mos.h"
 #include "machine_apple1.h"
+#include "machine_kim1.h"
+#include "machine_magicfly.h"
+#include "machine_5clown.h"
 #include "romdb.h"
+#include "terminal/vt100.h"
 #include "gemu/gemu.h"
 #include "gemu/args.h"
 #include "gemu/console.h"
@@ -10,24 +15,35 @@
 #include <sys/stat.h>
 
 /* GEMU's data/machine/mos XML files: what each machine is, and its
- * defaults (the ones here: the Apple I). */
+ * defaults (the ones here). */
 typedef struct {
     const char *name;
     const char *canonical;
     const char *cpu;
+    const char *soundhw;
     const char *chargen;
     const char *ram;
     const char *devices;
 } MachineDef;
 
 static const MachineDef machine_defs[] = {
-    { "apple1", "apple1", "6502", "auto", "8K", "a1ci" },
+    { "5clown", "5clown", "6502", "ay8910,msm6295", NULL, NULL, NULL },
+    { "7mezzo", "magicfly", "6502", "pcspk", NULL, NULL, NULL },
+    { "apple1", "apple1", "6502", NULL, "auto", "8K", "a1ci" },
+    { "kim1", "kim1", "6502", NULL, NULL, NULL, NULL },
+    { "magicfly", "magicfly", "6502", "pcspk", NULL, NULL, NULL },
+    { "mos", "mos", "6502", NULL, NULL, "64K", NULL },
 };
 
 /* ── Device registry ─────────────────────────────────────────────────────── */
 
 static const GemuDevDesc machines[] = {
+    { "5clown", "Five Clown (1993) [working]" },
+    { "7mezzo", "7 e Mezzo (alias for magicfly) [working]" },
     { "apple1", "Apple I (1976)" },
+    { "kim1", "KIM-1 single-board computer (1976) [working]" },
+    { "magicfly", "Magic Fly [working]" },
+    { "mos", "Generic MOS 6502 machine (flat 64 KB) [preliminary]" },
 };
 static const GemuDevDesc cpus[] = {
     {"6501", "MOS Technology 6501"},
@@ -42,8 +58,18 @@ static const GemuDevDesc chargens[] = {
     { "cm2140", "Signetics 2513 CM2140 character generator [working]" },
 };
 static const GemuDevDesc devices[] = {
-    { "a1ci", "Apple I Cassette Interface [working]" },
-    { "none", "Disable default input devices [working]" },
+    { "a1ci", "Apple I Cassette Interface [working] [apple1]" },
+    { "keypad", "Hex keypad [working] [kim1, vip]" },
+    { "kim-keypad", "KIM-1 hex keypad (23 keys) [working] [kim1]" },
+    { "none", "Disable default input devices [working] [5clown, 7mezzo, apple1, kim1, magicfly, mos]" },
+    { "vt100", "DEC VT100 serial terminal (second window) [working] [mos, kim1]" },
+    { "wozmon", "Wozniak 'Woz' Monitor [imperfect] [kim1]" },
+};
+static const GemuDevDesc soundhws[] = {
+    { "ay8910", "General Instrument AY-3-8910 PSG (stub, no synthesis yet) [skeleton] [5clown]" },
+    { "msm6295", "OKI MSM6295 ADPCM [working] [5clown]" },
+    { "none", "Disable sound output [working] [all]" },
+    { "pcspk", "Primitive 1-bit speaker [working] [7mezzo, magicfly]" },
 };
 #define COUNT(a) (int)(sizeof (a) / sizeof *(a))
 
@@ -63,13 +89,18 @@ static const GemuArgsDef def = {
         "  -symbols FILE      Load assembler labels for the monitor (DASM -s, VICE)\n"
         "  -tape [ADDR:]FILE  Insert a cassette tape\n"
         "  -cg NAME           Character generator\n"
+        "  -soundhw CHIP      Insert a sound card (ay8910, msm6295: 5clown; pcspk:\n"
+        "                     magicfly, 7mezzo; none)\n"
         "  -device NAME       Attach a device (use -device ? to list)\n"
         "ADDR is decimal, or hexadecimal after 0x.  One letter before a colon is\n"
         "a drive: C:\\APPLE1\\BASIC.BIN, 0xE000:C:\\APPLE1\\BASIC.BIN.\n"
         "\nExample commands:\n"
         "  GEMU -M apple1\n"
         "  GEMU -M apple1 -rom 0xFF00:WOZMON.BIN -rom 0xE000:BASIC.BIN\n"
-        "  GEMU -M apple1 -m 32K -tape 0x0300:GAME.BIN\n",
+        "  GEMU -M apple1 -m 32K -tape 0x0300:GAME.BIN\n"
+        "  GEMU -M kim1 -rom C:\\ROMS\\KIM1\n"
+        "  GEMU -M magicfly -rom C:\\ROMS\\MAGICFLY\n"
+        "  GEMU -M mos -rom 0xF000:TEST.ROM\n",
 };
 
 /* ── Memory size parsing ─────────────────────────────────────────────────── */
@@ -113,19 +144,53 @@ static bool parse_cg(const char *name, MosCharGenType *out) {
     return false;
 }
 
+/* -soundhw: GEMU's parse_soundhw, for the chips here. */
+static bool parse_soundhw(const char *hw, MosSoundType *out, uint32_t *mask) {
+    if (strcmp(hw, "none") == 0) {
+        *out = MOS_SOUND_NONE;
+        *mask = 0;
+        return true;
+    }
+    if (strcmp(hw, "pcspk") == 0) {
+        *out = MOS_SOUND_PCSPK;
+        return true;
+    }
+    /* Composable arcade sound cards (comma-separated, independently present
+     * chips that OR together, e.g. "ay8910,msm6295" for 5clown's PSG and
+     * ADPCM): these only ever set *mask. */
+    char buf[128];
+    if (strlen(hw) >= sizeof buf) return false;
+    strcpy(buf, hw);
+    uint32_t new_mask = 0;
+    for (char *tok = strtok(buf, ","); tok; tok = strtok(NULL, ",")) {
+        if      (strcmp(tok, "ay8910")  == 0) new_mask |= MOS_SOUNDHW_AY8910;
+        else if (strcmp(tok, "msm6295") == 0) new_mask |= MOS_SOUNDHW_OKI6295;
+        else return false;
+    }
+    if (new_mask == 0) return false;
+    *mask = new_mask;
+    return true;
+}
+
 /* GEMU's other mos devices, for its messages: the machines they're for. */
 static const char *const other_devices[][2] = {
     { "atari810", "atari400" }, { "axlon1056", "atari400" }, { "keyboard", "atari400" },
     { "cx40", "atari2600" }, { "cx10", "atari2600" }, { "cx30", "atari2600" },
 };
+/* ... and the NES's, which go in its controller ports: GEMU takes them on
+ * any machine (only the NES looks at them) */
+static const char *const nes_devices[] = {
+    "nes-controller", "zapper", "rob", "rob-famicom", "famicom-mic", "mouse", "subor-mouse",
+    "snes-controller", "famicom-keyboard", "fds",
+};
 
-static bool attach_device(MosConfig *cfg, const char *name) {
+static bool attach_device(MosConfig *cfg, bool *want_vt100, const char *name) {
     if (strcmp(name, "none") == 0) {
+        cfg->devices_none = true;
+        cfg->kim_keyboard = false;
+        *want_vt100 = false;
+        cfg->want_wozmon = false;
         cfg->a1ci = false;
-        return true;
-    }
-    if (strcmp(name, "a1ci") == 0) {
-        cfg->a1ci = true;
         return true;
     }
     for (int i = 0; i < COUNT(other_devices); i++)
@@ -133,14 +198,35 @@ static bool attach_device(MosConfig *cfg, const char *name) {
             gemu_err("gemu: -device %s is supported by %s only\n", name, other_devices[i][1]);
             return false;
         }
+    if (strcmp(name, "vt100") == 0) {
+        cfg->devices_none = false;
+        *want_vt100 = true;
+        return true;
+    }
     if (strcmp(name, "wozmon") == 0) {
-        gemu_err("gemu: -device wozmon is currently supported by KIM-1 only\n");
-        return false;
+        cfg->devices_none = false;
+        cfg->want_wozmon = true;
+        return true;
+    }
+    if (strcmp(name, "a1ci") == 0) {
+        cfg->devices_none = false;
+        cfg->a1ci = true;
+        return true;
+    }
+    if (strcmp(name, "kim-keypad") == 0 || strcmp(name, "keypad") == 0) {
+        cfg->devices_none = false;
+        cfg->kim_keyboard = true;
+        return true;
     }
     if (strcmp(name, "crt") == 0 || strcmp(name, "cheap-crt") == 0) {
         gemu_err("gemu: -device %s is not supported on this machine\n", name);
         return false;
     }
+    for (int i = 0; i < COUNT(nes_devices); i++)
+        if (strcmp(name, nes_devices[i]) == 0) {
+            cfg->devices_none = false;
+            return true;
+        }
     gemu_err("gemu: unknown device '%s' (try -device ?)\n", name);
     return false;
 }
@@ -245,17 +331,29 @@ int mos_setup(int argc, char *argv[]) {
     if (!gemu_args_parse(argc, argv, &def, &args, &nrem, rem))
         return 1;
     cfg.machine_opts = args.machine_opts && *args.machine_opts ? args.machine_opts : NULL;
-    bool devices_none = wants_no_default_devices(rem, nrem);
+    cfg.devices_none = wants_no_default_devices(rem, nrem);
 
+    bool want_vt100 = false;
     if (args.machine) {
         for (int i = 0; i < COUNT(machine_defs); i++) {
             const MachineDef *md = &machine_defs[i];
             if (strcmp(args.machine, md->name) != 0) continue;
+            const char *canon = md->canonical;
             romdb_machine = md->name;
-            if (strcmp(md->canonical, "apple1") == 0) cfg.machine = MOS_MACHINE_APPLE1;
+            if      (strcmp(canon, "apple1") == 0)   cfg.machine = MOS_MACHINE_APPLE1;
+            else if (strcmp(canon, "mos") == 0)      cfg.machine = MOS_MACHINE_GENERIC;
+            else if (strcmp(canon, "kim1") == 0)     cfg.machine = MOS_MACHINE_KIM1;
+            else if (strcmp(canon, "5clown") == 0)   cfg.machine = MOS_MACHINE_5CLOWN;
+            else if (strcmp(canon, "magicfly") == 0) cfg.machine = MOS_MACHINE_MAGICFLY;
+            cfg.is_7mezzo = strcmp(md->name, "7mezzo") == 0;
             cfg.machine_name = md->name;
             if (!args.cpu && md->cpu && !parse_cpu(md->cpu, &cfg.cpu)) {
                 gemu_err("gemu: machine '%s' has unknown default cpu '%s'\n", md->name, md->cpu);
+                return 1;
+            }
+            if (md->soundhw && !parse_soundhw(md->soundhw, &cfg.sound, &cfg.sound_hw_mask)) {
+                gemu_err("gemu: machine '%s' has unknown default soundhw '%s'\n",
+                         md->name, md->soundhw);
                 return 1;
             }
             if (md->chargen && !parse_cg(md->chargen, &cfg.char_gen)) {
@@ -268,7 +366,7 @@ int mos_setup(int argc, char *argv[]) {
                 if (!sz) return 1;
                 cfg.mem_size = sz;
             }
-            if (!devices_none && md->devices && !attach_device(&cfg, md->devices))
+            if (!cfg.devices_none && md->devices && !attach_device(&cfg, &want_vt100, md->devices))
                 return 1;
             break;
         }
@@ -324,7 +422,19 @@ int mos_setup(int argc, char *argv[]) {
                 gemu_print_table("Available devices", devices, COUNT(devices));
                 return 0;
             }
-            if (!attach_device(&cfg, name)) return 1;
+            if (!attach_device(&cfg, &want_vt100, name)) return 1;
+        } else if (strcmp(rem[i], "-soundhw") == 0) {
+            if (i + 1 >= nrem) { gemu_err("gemu: -soundhw requires an argument\n"); return 1; }
+            const char *hw = rem[++i];
+            if (is_help(hw)) {
+                gemu_print_table("Available sound hardware", soundhws, COUNT(soundhws));
+                return 0;
+            }
+            if (!parse_soundhw(hw, &cfg.sound, &cfg.sound_hw_mask)) {
+                gemu_err("gemu: unknown -soundhw '%s' (use -soundhw ? to list)\n", hw);
+                return 1;
+            }
+            cfg.sound_explicit = true;
         } else {
             gemu_err("gemu: unknown option '%s' (try -h)\n", rem[i]);
             return 1;
@@ -338,20 +448,79 @@ int mos_setup(int argc, char *argv[]) {
     cfg.display_scale = args.display_scale;
     cfg.no_shutdown   = args.no_shutdown;
 
-    if (cfg.machine != MOS_MACHINE_APPLE1) {
-        gemu_err("gemu: mos generic machine not yet implemented\n");
+    if (cfg.machine != MOS_MACHINE_APPLE1 && cfg.n_roms == 0) {
+        gemu_err("gemu: no ROM specified\n"
+                 "  Load a single file:  -rom ADDR:FILE\n"
+                 "  Load from directory: -rom /path/to/roms/\n");
         return 1;
     }
-    if (cfg.tape_path && !cfg.a1ci) {
+    if (cfg.want_wozmon && cfg.machine != MOS_MACHINE_KIM1) {
+        gemu_err("gemu: -device wozmon is currently supported by KIM-1 only\n");
+        return 1;
+    }
+    if (cfg.a1ci && cfg.machine != MOS_MACHINE_APPLE1) {
+        gemu_err("gemu: -device a1ci is supported by Apple I only\n");
+        return 1;
+    }
+    if (cfg.tape_path && cfg.machine == MOS_MACHINE_APPLE1 && !cfg.a1ci) {
         gemu_err("gemu: Apple I -tape requires -device a1ci\n");
         return 1;
     }
-    if (cfg.machine_opts && !no_settings(cfg.machine_opts))
-        return 1;
+    if (cfg.want_wozmon) {
+        if (!cfg.has_start_addr) {
+            cfg.start_addr     = 0x1AA0u;
+            cfg.has_start_addr = true;
+        }
+        want_vt100 = true;    /* WozMon requires a serial terminal for I/O */
+    }
 
-    Apple1State *s = apple1_create(&cfg);
-    if (!s) return 1;
-    apple1_run(s, &cfg);
-    apple1_destroy(s);
-    return 0;
+    Vt100State *vt100 = NULL;
+    GemuSerial  vt100_serial;
+    if (want_vt100) {
+        /* The Apple I does all its I/O through the terminal, so it's the main
+         * window there; elsewhere it's a serial console beside the machine's. */
+        const char *vt_role = cfg.machine == MOS_MACHINE_APPLE1 ? NULL
+                            : cfg.want_wozmon ? "Wozniak Monitor"
+                            : "VT100 Terminal";
+        vt100 = vt100_create(cfg.display_type, vt_role);
+        if (!vt100) return 1;
+        vt100_as_serial(vt100, &vt100_serial);
+        cfg.serial = &vt100_serial;
+    }
+
+    int rc = 0;
+    if (cfg.machine == MOS_MACHINE_APPLE1) {
+        Apple1State *s = NULL;
+        if (!cfg.machine_opts || no_settings(cfg.machine_opts))
+            s = apple1_create(&cfg);
+        if (!s) { vt100_destroy(vt100); return 1; }
+        apple1_run(s, &cfg);
+        apple1_destroy(s);
+    } else if (cfg.machine == MOS_MACHINE_KIM1) {
+        Kim1State *s = kim1_create(&cfg);
+        if (!s) { vt100_destroy(vt100); return 1; }
+        kim1_run(s, &cfg);
+        kim1_destroy(s);
+    } else if (cfg.machine == MOS_MACHINE_MAGICFLY) {
+        MagicflyState *s = magicfly_create(&cfg);
+        if (!s) { vt100_destroy(vt100); return 1; }
+        magicfly_run(s, &cfg);
+        magicfly_destroy(s);
+    } else if (cfg.machine == MOS_MACHINE_5CLOWN) {
+        FiveClownState *s = fiveclown_create(&cfg);
+        if (!s) { vt100_destroy(vt100); return 1; }
+        fiveclown_run(s, &cfg);
+        fiveclown_destroy(s);
+    } else if (cfg.machine == MOS_MACHINE_GENERIC) {
+        MosGenericState *s = mos_generic_create(&cfg);
+        if (!s) { vt100_destroy(vt100); return 1; }
+        mos_generic_run(s, &cfg);
+        mos_generic_destroy(s);
+    } else {
+        gemu_err("gemu: machine '%s' not yet implemented\n", cfg.machine_name);
+        rc = 1;
+    }
+
+    vt100_destroy(vt100);
+    return rc;
 }
