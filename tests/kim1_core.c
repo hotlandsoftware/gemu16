@@ -216,6 +216,33 @@ static void kim1_checks(void) {
           s->rriot_003->next_fire > 0x100000000ULL);
     kim1_destroy(t);
     kim1_destroy(s);
+
+    /* A WAV tape read back as written (GEMU's decoder couldn't, before:
+     * fixed in both), at its own address and, ID $FF, at another */
+    c = k_config("KRT.WAV", 0);
+    s = k_create(&c);
+    CHECK(s);
+    for (unsigned a = 0x200; a < 0x3C0; a++) s->ram[a] = (uint8_t)(a * 37 ^ a >> 3);
+    s->rriot_002->ram[0x35] = 0x00;     /* $0200-$03BF, ID $42 */
+    s->rriot_002->ram[0x36] = 0x02;
+    s->rriot_002->ram[0x37] = 0xBF;
+    s->rriot_002->ram[0x38] = 0x03;
+    s->rriot_002->ram[0x39] = 0x42;
+    QUIET(CHECK(kim1_tape_save_wav(s)));
+    for (int k = 0; k < 2; k++) {
+        unsigned at = k ? 0x100 : 0x200;
+        memset(s->ram + 0x100, 0, 0x2C0);
+        s->ram[0xFA] = s->ram[0xFB] = 0x55;
+        s->rriot_002->ram[0x35] = 0x00;
+        s->rriot_002->ram[0x36] = (uint8_t)(at >> 8);
+        s->rriot_002->ram[0x39] = k ? 0xFF : 0x42;
+        QUIET(kim1_tape_load(s));
+        CHECK(s->ram[0xFA] == 0 && s->ram[0xFB] == 0);
+        for (unsigned a = 0x200; a < 0x3C0; a++)
+            CHECK(s->ram[a - 0x200 + at] == (uint8_t)(a * 37 ^ a >> 3));
+    }
+    kim1_destroy(s);
+    remove("KRT.WAV");
     remove("K002.BIN");
     remove("K003.BIN");
 }
