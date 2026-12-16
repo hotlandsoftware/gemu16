@@ -10,6 +10,7 @@
 
 static const RomDbEntry rom_db[] = {
 #include "romdb_rca.inc"
+#include "romdb_mos.inc"
     { NULL, 0, NULL, NULL, NULL, 0, 0 }
 };
 

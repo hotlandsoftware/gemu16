@@ -376,7 +376,7 @@ static const GemuDeviceType pecom_board_type = {
 /* The board's state: the RAM, the boot mirror, the I/O group, CAPS LOCK,
  * the beam.  Not saved: the ROM (loaded), the keys held (the host's). */
 static bool pecom_board_state(RcaPecom32State *s, GemuDevice *d) {
-    bool ok = rca_state_pages(d, "ram1", &s->ram1_pages) && rca_state_pages(d, "ram2", &s->ram2_pages);
+    bool ok = gemu_state_pages(d, "ram1", &s->ram1_pages) && gemu_state_pages(d, "ram2", &s->ram2_pages);
     B(boot_mirror); B(iogroup); B(caps_locked); B(caps_key_prev); B(frame_cycle);
     return ok;
 }

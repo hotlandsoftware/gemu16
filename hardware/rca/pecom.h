@@ -52,7 +52,7 @@ typedef struct RcaPecom32State {
     uint32_t rom_size;      /* actual loaded ROM bytes: <=0x4000=P32, >0x4000=P64 */
     uint8_t *ram1;          /* PECOM32_RAM1_SIZE */
     uint8_t *ram2;          /* PECOM32_RAM2_SIZE: Pecom 32 only; unused for Pecom 64 */
-    RcaPages ram1_pages, ram2_pages;
+    GemuPages ram1_pages, ram2_pages;
 
     bool     boot_mirror;   /* ROM mirrored at 0x0000 until first OUT 1 */
     uint8_t  iogroup;       /* current I/O group: 0=keyboard, 2=VIS-1870 */

@@ -22,6 +22,10 @@ make install    # to ~/dosbox-x/GEMU16 (C:\GEMU16 there); DESTDIR=... for elsewh
 - `pecom32`: Pecom 32 (1985), and `pecom64`. `GEMU -M pecom64 -rom C:\ROMS\PECOM64`
 - `destroyer`: Cidelsa Destroyer (1981), and `altair2`. `GEMU -M destroyer -rom C:\ROMS\DESTRYER`
 - `rca`: GEMU's generic COSMAC machine, not yet implemented there either.
+- `apple1`: Apple I (1976), 8K of RAM by default (`-m 1K` to `-m 52K`). With no ROM it
+  runs GEMU's own small monitor; `-rom 0xFF00:WOZMON.ROM` runs the Woz monitor.
+  `-tape FILE` (or `-tape ADDR:FILE`) loads a program into RAM, at $0280 if no
+  address is given. `GEMU -M apple1`
 
 `-rom DIR` finds a machine's ROMs in a directory by their contents (names don't
 matter; no zip files); with no ROMs, GEMU lists the ones it knows. `-mode pal`

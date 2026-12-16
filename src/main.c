@@ -15,6 +15,7 @@ int       gemu_win16_show;
 
 int chip8_setup(int argc, char *argv[]);
 int rca_setup(int argc, char *argv[]);
+int mos_setup(int argc, char *argv[]);
 
 typedef int (*SetupFn)(int argc, char *argv[]);
 
@@ -27,6 +28,7 @@ typedef struct {
 static const MachineEntry MACHINES[] = {
     { "altair2", rca_setup, "Cidelsa Altair II (1981)" },
     { "apollo80", rca_setup, "Academy Apollo 80 (1978) [working]" },
+    { "apple1", mos_setup, "Apple I (1976)" },
     { "chip8", chip8_setup, "Generic CHIP-8 interpreter [working]" },
     { "cm1200", rca_setup, "Conic M-1200 (1978) (alias for studio2)" },
     { "destroyer", rca_setup, "Cidelsa Destroyer (1981)" },

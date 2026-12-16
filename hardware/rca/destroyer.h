@@ -17,7 +17,7 @@ typedef struct RcaDestroyerState {
     uint32_t frame_cycle;            /* machine cycle within the frame (the beam) */
     const RcaConfig *cfg;
     uint8_t *mem;                    /* DESTRYER_MEM_SIZE: a segment */
-    RcaPages mem_pages;              /* it, in a save state */
+    GemuPages mem_pages;              /* it, in a save state */
     uint8_t *bitmap;                 /* the VIS's picture, before it's turned */
     GemuMonitor *monitor;
     RcaSound snd;                    /* the VIS's tone generator */

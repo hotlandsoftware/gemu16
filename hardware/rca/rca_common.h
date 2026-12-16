@@ -1,28 +1,18 @@
 #pragma once
 /*
- * What the RCA machines share here, where GEMU has its core's own: memory
- * in a save state a page at a time, and the sound - the tone device to the
- * PC speaker a frame at a time, and to the monitor's wavcapture as GEMU's
- * mixer records it.
+ * What the RCA machines share here, where GEMU has its core's own: the
+ * sound - the tone device to the PC speaker a frame at a time, and to the
+ * monitor's wavcapture as GEMU's mixer records it.  (Memory in a save state
+ * is gemu/state_pages.h.)
  */
 #include "cdp1802.h"
 #include "gemu/beeper.h"
 #include "gemu/dev/device.h"
 #include "gemu/monitor.h"
+#include "gemu/state_pages.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-
-/* ── Memory in a save state ──────────────────────────────────────────────────
- * The pages that aren't all zero (a whole state has to fit a segment, and
- * most programs use a few KB): a map of the pages, then those pages.  mem
- * is pages * 256 bytes, in one segment. */
-typedef struct {
-    uint8_t *mem;
-    unsigned pages;         /* 1-256 */
-} RcaPages;
-
-bool rca_state_pages(GemuDevice *d, const char *name, RcaPages *p);
 
 /* ── The sound ───────────────────────────────────────────────────────────────
  * A gate (Q, or a tone generator's on and off) and a pitch.  The PC speaker

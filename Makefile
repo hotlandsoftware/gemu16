@@ -15,7 +15,7 @@ DOSBOX  ?= dosbox-x
 
 WINC := $(WATCOM)/h;$(WATCOM)/h/win
 INCS := -i=core/include -i=core/src -i=cpu/chip8 -i=cpu/rca -i=vga/rca -i=hardware/rca \
-        -i=hardware/device -i=hardware
+        -i=cpu/mos -i=hardware/mos -i=hardware/machine/mos -i=hardware/device -i=hardware
 # -ml: far code and data; -2: any CPU Windows 3.1 runs on; -zWs: Windows
 # prologues, callbacks finding their data segment through SS
 CFLAGS := -zq -ml -2 -za99 -wx -we -wcd=303 -ox $(INCS)
@@ -26,8 +26,11 @@ RCA_SRCS := cpu/rca/cdp1802.c cpu/rca/cdp1802_dev.c vga/rca/cdp1861.c vga/rca/cd
             vga/rca/cdp1869.c vga/rca/cdp1869_dev.c hardware/device/input/rca_keyboard.c \
             hardware/device/storage/tape.c hardware/device/audio/tone.c \
             hardware/machine/rca/rca_common.c
+MOS_SRCS := cpu/mos/mos6502.c cpu/mos/mos6502_dev.c hardware/device/controller/pia6821.c \
+            hardware/device/controller/pia6821_dev.c
 
-SRCS := src/main.c src/chip8_setup.c src/rca_setup.c $(RCA_SRCS) \
+SRCS := src/main.c src/chip8_setup.c src/rca_setup.c src/mos_setup.c $(RCA_SRCS) $(MOS_SRCS) \
+        hardware/machine/mos/machine_apple1.c core/src/state_pages.c \
         hardware/machine/rca/machine_vip.c hardware/machine/rca/machine_studio2.c \
         hardware/machine/rca/machine_pecom.c hardware/machine/rca/machine_destroyer.c \
         hardware/romdb.c core/src/sha256.c \
@@ -52,12 +55,14 @@ TEST_SRCS := tests/chip8_core.c cpu/chip8/chip8_cpu.c cpu/chip8/chip8_dev.c \
              cpu/chip8/octo.c core/src/beeper.c core/src/memory.c core/src/tcg.c $(DEV_SRCS) \
              $(MON_TEST_SRCS)
 TEST_OBJS := $(TEST_SRCS:%.c=build/dos/%.obj)
-VIP_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/vip_core.c $(RCA_SRCS) core/src/beeper.c \
+VIP_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/vip_core.c $(RCA_SRCS) core/src/state_pages.c core/src/beeper.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
-RCA_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/rca_core.c $(RCA_SRCS) core/src/beeper.c \
+RCA_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/rca_core.c $(RCA_SRCS) core/src/state_pages.c core/src/beeper.c \
+                 core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
+MOS_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/mos_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c core/src/sha256.c hardware/romdb.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 
-.PHONY: all check check-chip8 check-vip check-rca install clean
+.PHONY: all check check-chip8 check-vip check-rca check-mos install clean
 .DELETE_ON_ERROR:
 all: bin/GEMU.EXE
 
@@ -74,7 +79,10 @@ $(MON_OBJS): WINFLAGS += -zc -zt=32
 RCA_MACHINE_OBJS := $(patsubst %,build/hardware/machine/rca/machine_%.obj,studio2 pecom destroyer) \
                     build/hardware/romdb.obj
 $(RCA_MACHINE_OBJS): WINFLAGS += -zc -zt=32
-$(MON_TEST_SRCS:%.c=build/dos/%.obj) build/dos/tests/vip_core.obj build/dos/tests/chip8_core.obj build/dos/tests/rca_core.obj: DOSFLAGS += -zc -zt=32
+# ... and the Apple I's (its font, its help)
+MOS_MACHINE_OBJS := build/hardware/machine/mos/machine_apple1.obj build/src/mos_setup.obj
+$(MOS_MACHINE_OBJS): WINFLAGS += -zc -zt=32
+$(MON_TEST_SRCS:%.c=build/dos/%.obj) build/dos/tests/vip_core.obj build/dos/tests/chip8_core.obj build/dos/tests/rca_core.obj build/dos/tests/mos_core.obj: DOSFLAGS += -zc -zt=32
 
 build/dos/%.obj: %.c $(HDRS) Makefile
 	@mkdir -p $(dir $@)
@@ -87,6 +95,8 @@ build/dos/tests/vip_core.obj: hardware/machine/rca/machine_vip.c tests/mon_stubs
 build/dos/tests/rca_core.obj: hardware/machine/rca/machine_studio2.c hardware/machine/rca/machine_pecom.c \
                              hardware/machine/rca/machine_destroyer.c tests/mon_stubs.inc \
                              tests/rca_script.inc tests/rca_standin.inc tests/rca_golden.inc
+build/dos/tests/mos_core.obj: hardware/machine/mos/machine_apple1.c tests/mon_stubs.inc \
+                             tests/mos_script.inc tests/mos_standin.inc tests/mos_golden.inc
 
 build/gemu16.res: packaging/windows/gemu16.rc packaging/windows/gemu.ico
 	@mkdir -p build
@@ -125,13 +135,18 @@ build/dos/VIPTEST.EXE: $(VIP_TEST_OBJS)
 build/dos/RCATEST.EXE: $(RCA_TEST_OBJS)
 	$(OWBIN)/wlink op q sys dos name $@ op stack=8192 $(patsubst %,file %,$(RCA_TEST_OBJS))
 
-check: check-chip8 check-vip check-rca $(DEV_TESTS:%=check-%)
+build/dos/MOSTEST.EXE: $(MOS_TEST_OBJS)
+	$(OWBIN)/wlink op q sys dos name $@ op stack=8192 $(patsubst %,file %,$(MOS_TEST_OBJS))
+
+check: check-chip8 check-vip check-rca check-mos $(DEV_TESTS:%=check-%)
 check-chip8: build/dos/C8TEST.EXE
 	tests/run_dos.sh $(DOSBOX) build/dos/C8TEST.EXE
 check-vip: build/dos/VIPTEST.EXE
 	tests/run_dos.sh $(DOSBOX) build/dos/VIPTEST.EXE
 check-rca: build/dos/RCATEST.EXE
 	tests/run_dos.sh $(DOSBOX) build/dos/RCATEST.EXE
+check-mos: build/dos/MOSTEST.EXE
+	tests/run_dos.sh $(DOSBOX) build/dos/MOSTEST.EXE
 
 install: all
 	mkdir -p $(DESTDIR)

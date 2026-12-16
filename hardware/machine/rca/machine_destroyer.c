@@ -522,7 +522,7 @@ static const GemuDeviceType destroyer_board_type = {
  * DIP switches, the coin latches, the beam.  Not saved: the inputs held
  * (the host's). */
 static bool destroyer_board_state(RcaDestroyerState *s, GemuDevice *d) {
-    bool ok = rca_state_pages(d, "mem", &s->mem_pages);
+    bool ok = gemu_state_pages(d, "mem", &s->mem_pages);
     B(in1); B(coin1_latch); B(coin2_latch); B(frame_cycle);
     return ok;
 }

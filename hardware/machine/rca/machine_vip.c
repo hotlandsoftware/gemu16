@@ -339,7 +339,7 @@ static const GemuDeviceType vip_board_type = {
  * key, the tape's position.  Not saved: the host's keys (keys, key_down,
  * ef2_down: set from the input each frame), the tape's bytes (media). */
 static bool vip_board_state(RcaVipState *s, GemuDevice *d) {
-    return rca_state_pages(d, "mem", &s->mem_pages) &&
+    return gemu_state_pages(d, "mem", &s->mem_pages) &&
            GEMU_STATE_MEMBER(d, "", s, vram) &&
            GEMU_STATE_MEMBER(d, "", s, ascii_key) &&
            (!s->real_wiring || (GEMU_STATE_MEMBER(d, "", s, boot) &&

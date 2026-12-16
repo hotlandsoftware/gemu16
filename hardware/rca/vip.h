@@ -22,7 +22,7 @@ typedef struct RcaVipState {
     struct GemuDisplay *display;   /* NULL before and after the run */
     struct GemuMonitor *monitor;
     uint8_t *mem;              /* VIP_MEM_SIZE: a segment */
-    RcaPages mem_pages;        /* it, in a save state */
+    GemuPages mem_pages;        /* it, in a save state */
     RcaSound snd;              /* Q's 250 Hz tone */
 
     /* Compact cassette tape */
