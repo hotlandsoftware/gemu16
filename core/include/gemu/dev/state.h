@@ -1,6 +1,7 @@
 /*
- * Save state: required for every device.  The format is GEMU's; a whole state
- * is at most 64 KB here.
+ * Save state: required for every device.  The format is GEMU's.  A state in
+ * memory (gemu_machine_save_state) is at most 64 KB here; one in a file may
+ * be bigger, its items too (gemu_state_add_blocks).
  *
  * Every device type registers its complete state in its init hook - items
  * of memory (gemu_state_add, like MAME's save_item) or custom save/load
@@ -48,6 +49,11 @@ bool gemu_state_add_named(GemuDevice *d, const char *prefix, const char *name, v
 #define GEMU_STATE_ARRAY(d, name, arr) \
     gemu_state_add((d), (name), (arr), sizeof (arr)[0], sizeof (arr) / sizeof (arr)[0])
 
+/* GEMU16: one item of n blocks of bytes each, apart in memory, saved as one
+ * (GEMU's one array of n * bytes: a frame buffer over 64 KB, say). */
+bool gemu_state_add_blocks(GemuDevice *d, const char *name, void *const *blocks, size_t bytes,
+                           unsigned n);
+
 /* An array of count structs, stride bytes apart from base, saved as the
  * listed fields of each, packed (no padding, no pointers).  The field sizes
  * are saved too: a struct whose fields change is refused, not misread. */
@@ -73,11 +79,12 @@ void   gemu_state_write(GemuStateWriter *w, const void *p, size_t n);
 void   gemu_state_write_u32(GemuStateWriter *w, uint32_t v);
 bool   gemu_state_read(GemuStateReader *r, void *p, size_t n);
 bool   gemu_state_read_u32(GemuStateReader *r, uint32_t *v);
-size_t gemu_state_left(const GemuStateReader *r);
+uint32_t gemu_state_left(const GemuStateReader *r);
 /* From a check: why it says no (the load's error message names it). */
 void   gemu_state_refuse(GemuStateReader *r, const char *fmt, ...);
 
-/* The whole machine to/from memory (*buf is malloc'd) or a file. */
+/* The whole machine to/from memory (*buf is malloc'd; at most 64 KB) or a
+ * file. */
 bool gemu_machine_save_state(GemuMachine *m, uint8_t **buf, size_t *len);
 bool gemu_machine_load_state(GemuMachine *m, const uint8_t *buf, size_t len);
 bool gemu_machine_save_file(GemuMachine *m, const char *path);

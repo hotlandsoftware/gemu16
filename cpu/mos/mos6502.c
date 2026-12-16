@@ -22,6 +22,7 @@ static inline uint8_t rd(Mos6502 *c, uint16_t a) {
         v = c->mem[a];
     else
         v = c->mem_read(a, c->mem_ud);
+    c->data_bus = v;
     poll(c);
     return v;
 }
@@ -32,6 +33,7 @@ static inline void wr(Mos6502 *c, uint16_t a, uint8_t v) {
         c->mem[a] = v;
     else
         c->mem_write(a, v, c->mem_ud);
+    c->data_bus = v;
     poll(c);
 }
 /* A cycle the CPU spends fixing up an address: a read of the

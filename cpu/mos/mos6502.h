@@ -62,6 +62,9 @@ typedef struct Mos6502 {
                              sequence takes over its vector (the NES) */
     bool poll_nmi[2], poll_irq[2];   /* internal: [0] last cycle, [1] the one before */
     bool rdy_halted;      /* set by the machine when RDY held the CPU (a DMA) during a read */
+    uint8_t data_bus;     /* the byte last read or written, direct[] pages too
+                             (GEMU's fast_bus; not saved: a machine that needs
+                             it keeps its own copy in its state) */
 
     uint16_t trap_pc;     /* mos6502_run() stops before an instruction here ... */
     bool     trap_on;     /* ... if this is set */
@@ -81,3 +84,12 @@ uint64_t mos6502_cycles(const Mos6502 *cpu);
 uint64_t mos6502_insns(const Mos6502 *cpu);
 /* One-line register dump for the monitor's "info cpu". */
 void mos6502_format_state(const Mos6502 *cpu, char *buf, size_t len);
+
+/* Disassembler (mos6502_dis.c): one instruction at pc into buf; returns its
+ * length.  sym (may be NULL) names an operand address, told how it is used. */
+enum { MOS6502_SYM_CODE, MOS6502_SYM_READ, MOS6502_SYM_WRITE };
+typedef uint8_t     (*Mos6502PeekFn)(void *ud, uint16_t addr);
+typedef const char *(*Mos6502SymFn)(void *ud, uint16_t addr, int access);
+int  mos6502_disasm(Mos6502PeekFn peek, void *ud, uint16_t pc, char *buf, size_t len,
+                    Mos6502SymFn sym, void *sym_ud);
+int  mos6502_insn_len(uint8_t opcode);

@@ -17,7 +17,8 @@ WIN31   ?= $(HOME)/dosbox-x
 
 WINC := $(WATCOM)/h;$(WATCOM)/h/win
 INCS := -i=core/include -i=core/src -i=cpu/chip8 -i=cpu/rca -i=vga/rca -i=hardware/rca \
-        -i=cpu/mos -i=hardware/mos -i=hardware/machine/mos -i=hardware/device -i=hardware
+        -i=cpu/mos -i=hardware/mos -i=hardware/machine/mos -i=hardware/device -i=hardware \
+        -i=vga/mos -i=hardware/mos/a2600 -i=hardware/machine/mos/a2600
 # -ml: far code and data; -2: any CPU Windows 3.1 runs on; -zWs: Windows
 # prologues, callbacks finding their data segment through SS
 CFLAGS := -zq -ml -2 -za99 -wx -we -wcd=303 -ox $(INCS)
@@ -28,14 +29,20 @@ RCA_SRCS := cpu/rca/cdp1802.c cpu/rca/cdp1802_dev.c vga/rca/cdp1861.c vga/rca/cd
             vga/rca/cdp1869.c vga/rca/cdp1869_dev.c hardware/device/input/rca_keyboard.c \
             hardware/device/storage/tape.c hardware/device/audio/tone.c \
             hardware/machine/rca/rca_common.c
-MOS_SRCS := cpu/mos/mos6502.c cpu/mos/mos6502_dev.c hardware/device/controller/pia6821.c \
+MOS_SRCS := cpu/mos/mos6502.c cpu/mos/mos6502_dev.c cpu/mos/mos6502_state.c \
+            hardware/device/controller/pia6821.c \
             hardware/device/controller/pia6821_dev.c hardware/device/controller/m6530.c \
             hardware/device/controller/m6530_dev.c
 # (the OKI: not in the tests but 5 Clown's, which includes okim6295.c)
 OKI_SRCS := hardware/device/audio/okim6295.c hardware/device/audio/okim6295_state.c
+# The Atari 2600: its RIOT, TIA and cartridges
+A2600_SRCS := cpu/mos/mos6502_dis.c hardware/device/controller/m6532.c hardware/device/controller/m6532_state.c \
+              hardware/device/audio/tia_sound.c vga/mos/tia.c vga/mos/tia_state.c \
+              hardware/machine/mos/a2600/a2600_bus.c hardware/machine/mos/a2600/a2600_cart.c \
+              hardware/machine/mos/a2600/a2600_cart_state.c hardware/machine/mos/a2600/a2600_debug.c
 
-SRCS := src/main.c src/chip8_setup.c src/rca_setup.c src/mos_setup.c $(RCA_SRCS) $(MOS_SRCS) $(OKI_SRCS) \
-        hardware/machine/mos/machine_apple1.c hardware/machine/mos/machine_mos.c hardware/machine/mos/machine_kim1.c \
+SRCS := src/main.c src/chip8_setup.c src/rca_setup.c src/mos_setup.c $(RCA_SRCS) $(MOS_SRCS) $(OKI_SRCS) $(A2600_SRCS) \
+        hardware/machine/mos/machine_atari2600.c hardware/machine/mos/machine_apple1.c hardware/machine/mos/machine_mos.c hardware/machine/mos/machine_kim1.c \
         hardware/machine/mos/machine_magicfly.c hardware/machine/mos/machine_5clown.c \
         core/src/audio_out_win16.c \
         core/src/state_pages.c \
@@ -72,7 +79,7 @@ MOS_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/mos_core.c $(MOS_SRCS) cor
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 GEN_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/mosgen_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c \
                  core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
-MF_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/magicfly_core.c $(MOS_SRCS) core/src/state_pages.c \
+MF_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/magicfly_core.c $(MOS_SRCS) core/src/state_pages.c \
                 core/src/args.c core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 # (Windows programs: GEMU.EXE's objects, and the test)
 FC_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/fiveclown_core.c $(MOS_SRCS) \
@@ -80,8 +87,12 @@ FC_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/fiveclown_core.c $(MOS_SRCS) \
                 core/src/args.c core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 KIM_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/kim1_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c core/src/sha256.c hardware/romdb.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
+A26_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/atari2600_core.c $(MOS_SRCS) \
+                 $(filter-out %/tia_sound.c,$(A2600_SRCS)) hardware/device/audio/tia_sound.c \
+                 core/src/state_pages.c core/src/args.c core/src/sha256.c hardware/romdb.c \
+                 core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 
-.PHONY: all check check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown install clean
+.PHONY: all check check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 install clean
 .DELETE_ON_ERROR:
 all: bin/GEMU.EXE
 
@@ -99,12 +110,16 @@ RCA_MACHINE_OBJS := $(patsubst %,build/hardware/machine/rca/machine_%.obj,studio
                     build/hardware/romdb.obj
 $(RCA_MACHINE_OBJS): WINFLAGS += -zc -zt=32
 # ... and the Apple I's (its font, its help)
-MOS_MACHINE_OBJS := build/hardware/machine/mos/machine_apple1.obj build/src/mos_setup.obj
+MOS_MACHINE_OBJS := build/hardware/machine/mos/machine_apple1.obj build/src/mos_setup.obj \
+                    build/hardware/machine/mos/machine_atari2600.obj \
+                    $(A2600_SRCS:%.c=build/%.obj)
 $(MOS_MACHINE_OBJS): WINFLAGS += -zc -zt=32
 build/tests/kim1_core.obj: WINFLAGS += -zc -zt=32
+# (its stand-ins, 28K, are far data)
+build/tests/atari2600_core.obj: WINFLAGS += -zt=32
 $(MON_TEST_SRCS:%.c=build/dos/%.obj) build/dos/tests/vip_core.obj build/dos/tests/chip8_core.obj build/dos/tests/rca_core.obj build/dos/tests/mos_core.obj build/dos/tests/mosgen_core.obj: DOSFLAGS += -zc -zt=32
 # (its stand-ins, 40K, are far data: not in the code's segment)
-build/dos/tests/magicfly_core.obj: DOSFLAGS += -zt=32
+build/tests/magicfly_core.obj: WINFLAGS += -zt=32
 # (and 5 Clown's, 72K)
 build/tests/fiveclown_core.obj: WINFLAGS += -zt=32
 
@@ -123,7 +138,7 @@ build/dos/tests/mos_core.obj: hardware/machine/mos/machine_apple1.c tests/mon_st
                              tests/mos_script.inc tests/mos_standin.inc tests/mos_golden.inc
 build/dos/tests/mosgen_core.obj: hardware/machine/mos/machine_mos.c tests/mon_stubs.inc \
                                 tests/mosgen_script.inc tests/mosgen_standin.inc tests/mosgen_golden.inc
-build/dos/tests/magicfly_core.obj: hardware/machine/mos/machine_magicfly.c hardware/machine/mos/machine_magicfly.h \
+build/tests/magicfly_core.obj: hardware/machine/mos/machine_magicfly.c hardware/machine/mos/machine_magicfly.h \
                                   tests/mon_stubs.inc tests/magicfly_script.inc tests/magicfly_standin.inc \
                                   tests/magicfly_golden.inc
 build/tests/fiveclown_core.obj: hardware/machine/mos/machine_5clown.c hardware/machine/mos/machine_5clown.h \
@@ -177,18 +192,27 @@ build/dos/MOSTEST.EXE: $(MOS_TEST_OBJS)
 build/dos/GENTEST.EXE: $(GEN_TEST_OBJS)
 	$(OWBIN)/wlink op q sys dos name $@ op stack=8192 $(patsubst %,file %,$(GEN_TEST_OBJS))
 
-build/dos/MFTEST.EXE: $(MF_TEST_OBJS)
-	$(OWBIN)/wlink op q sys dos name $@ op stack=8192 $(patsubst %,file %,$(MF_TEST_OBJS))
+build/MFTEST.EXE: $(MF_TEST_OBJS)
+	$(OWBIN)/wlink op q sys windows name $@ op stack=16384,heapsize=4096 \
+	    $(patsubst %,file %,$(MF_TEST_OBJS)) library mmsystem, commdlg
 
 build/FCTEST.EXE: $(FC_TEST_OBJS)
 	$(OWBIN)/wlink op q sys windows name $@ op stack=16384,heapsize=4096 \
 	    $(patsubst %,file %,$(FC_TEST_OBJS)) library mmsystem, commdlg
 
+build/tests/atari2600_core.obj: hardware/machine/mos/machine_atari2600.c tests/mon_stubs.inc \
+                                 tests/atari2600_script.inc tests/atari2600_standin.inc \
+                                 tests/atari2600_golden.inc
+
+build/A26TEST.EXE: $(A26_TEST_OBJS)
+	$(OWBIN)/wlink op q sys windows name $@ op stack=16384,heapsize=4096 \
+	    $(patsubst %,file %,$(A26_TEST_OBJS)) library mmsystem, commdlg
+
 build/KIMTEST.EXE: $(KIM_TEST_OBJS)
 	$(OWBIN)/wlink op q sys windows name $@ op stack=16384,heapsize=4096 \
 	    $(patsubst %,file %,$(KIM_TEST_OBJS)) library mmsystem, commdlg
 
-check: check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown $(DEV_TESTS:%=check-%)
+check: check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 $(DEV_TESTS:%=check-%)
 check-chip8: build/dos/C8TEST.EXE
 	tests/run_dos.sh $(DOSBOX) build/dos/C8TEST.EXE
 check-vip: build/dos/VIPTEST.EXE
@@ -199,10 +223,12 @@ check-mos: build/dos/MOSTEST.EXE
 	tests/run_dos.sh $(DOSBOX) build/dos/MOSTEST.EXE
 check-mosgen: build/dos/GENTEST.EXE
 	tests/run_dos.sh $(DOSBOX) build/dos/GENTEST.EXE
-check-magicfly: build/dos/MFTEST.EXE
-	tests/run_dos.sh $(DOSBOX) build/dos/MFTEST.EXE
+check-magicfly: build/MFTEST.EXE
+	tests/run_win.sh $(DOSBOX) $(WIN31) build/MFTEST.EXE
 check-fiveclown: build/FCTEST.EXE
 	tests/run_win.sh $(DOSBOX) $(WIN31) build/FCTEST.EXE
+check-atari2600: build/A26TEST.EXE
+	tests/run_win.sh $(DOSBOX) $(WIN31) build/A26TEST.EXE
 check-kim1: build/KIMTEST.EXE
 	tests/run_win.sh $(DOSBOX) $(WIN31) build/KIMTEST.EXE
 

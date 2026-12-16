@@ -37,6 +37,16 @@ make install    # to ~/dosbox-x/GEMU16 (C:\GEMU16 there); DESTDIR=... for elsewh
 - `5clown`: IGS Five Clown (1993): two 6502s, the OKI MSM6295's samples (with
   its ROM), DIP switches as `-M 5clown,dip2=0xC7` (`dip1` to `dip4`). The
   AY-3-8910 is a stub, as in GEMU. `GEMU -M 5clown -rom C:\ROMS\5CLOWN`
+- `atari2600`: Atari 2600 (1977), and `atari2600pal` and `atari2600secam`.
+  `-cartridge FILE` is the game (.BIN or .A26; its bank switching found from
+  its contents, or named by its extension: .F8, .E0, .3F, ...). Controllers
+  as `-device cx40` (the default), `cx10` or `cx30` (paddles), one per jack;
+  the console's switches as keys, or `-M atari2600,-color,left_difficulty=a`.
+  View shows the TV picture or the full frame (Ctrl+Alt+1, Ctrl+Alt+2: the
+  monitor is Ctrl+Alt+3 here, the console after them, as in QEMU); Debug
+  reloads the cartridge or colours the TIA's objects. The monitor adds `tia`,
+  `riot`, `disas`, `frame`, `scanline`, `breakline`, `trace` and more.
+  `GEMU -M atari2600 -cartridge PITFALL.BIN`
 - `mos`: GEMU's generic 6502 machine: RAM, ROM, a timer and a serial port
   (`-device vt100`). `GEMU -M mos -rom 0xF000:TEST.ROM`
 
@@ -49,9 +59,9 @@ or `-mode ntsc` sets the TV standard. `GEMU -M <machine> -h` lists a machine's
 options.
 
 ## Monitor
-GEMU's monitor, in a window: Ctrl+Alt+2 opens it, `help` lists the commands
-(`info`, `x`, `break`, `step`, `savevm`, `screendump`, `wavcapture`,
-`device_add`, ...). Up and Down recall earlier lines. A breakpoint brings it up.
+GEMU's monitor, in a window: Ctrl+Alt+2 opens it (Ctrl+Alt+3 on the Atari
+2600), `help` lists the commands (`info`, `x`, `break`, `step`, `savevm`,
+`screendump`, `wavcapture`, `device_add`, ...). Up and Down recall earlier lines. A breakpoint brings it up.
 - `-monitor vc` (or `stdio`) opens it at start; `-monitor none` turns it off
 - `-S` starts paused; `cont` goes on
 - `-no-shutdown`: `quit` pauses instead of ending

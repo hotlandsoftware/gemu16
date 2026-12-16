@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 
 static bool parse_value(const char *s, uint32_t *out, bool default_hex) {
     char *end;
@@ -82,7 +83,18 @@ int gemu_monitor_load_symbols(GemuMonitor *mon, const char *path) {
     }
     fclose(f);
     snprintf(mon->sym_path, sizeof(mon->sym_path), "%s", path);
+    struct stat st;
+    mon->sym_mtime = stat(path, &st) == 0 ? (long)st.st_mtime : 0;
     return mon->n_syms;
+}
+
+bool gemu_monitor_reload_symbols_if_changed(GemuMonitor *mon) {
+    if (!mon || !mon->sym_path[0]) return false;
+    struct stat st;
+    if (stat(mon->sym_path, &st) != 0 || (long)st.st_mtime == mon->sym_mtime) return false;
+    char path[sizeof(mon->sym_path)];
+    snprintf(path, sizeof(path), "%s", mon->sym_path);
+    return gemu_monitor_load_symbols(mon, path) >= 0;
 }
 
 static bool addr_match(const GemuMonitor *mon, uint32_t a, uint32_t b) {

@@ -35,7 +35,9 @@ typedef struct {
 typedef struct GemuStateItem {
     char      name[GEMU_STATE_NAME_MAX];
     void     *ptr;                    /* memory items */
-    size_t    elem, count;
+    uint32_t  elem, count;            /* (block items: elem the blocks' total) */
+    void *const *blocks;              /* block items (gemu_state_add_blocks): */
+    unsigned  nblocks;                /* elem / nblocks bytes each */
     void    (*save)(void *ud, GemuStateWriter *w);       /* custom items */
     bool    (*check)(void *ud, GemuStateReader *r);
     bool    (*load)(void *ud, GemuStateReader *r);
@@ -153,14 +155,15 @@ void gemu_lines_free_all(GemuMachine *m);
 
 struct GemuStateWriter {
     uint8_t *buf;
-    size_t   len, cap;
+    uint32_t len, cap;                /* (in memory: at most STATE_MAX) */
     bool     failed;                  /* out of memory, or the file failed */
     FILE    *f;                       /* set: written straight to it (len is its offset) */
 };
 
+/* (huge: a state from a file may be more than 64 KB) */
 struct GemuStateReader {
-    const uint8_t *p;
-    size_t         left;
+    const uint8_t __huge *p;
+    uint32_t       left;
     char           why[160];      /* gemu_state_refuse(): a check's reason */
 };
 

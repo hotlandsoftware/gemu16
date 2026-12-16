@@ -104,13 +104,45 @@ bool         gemu_display_is_key_held(GemuDisplay *d, const char *name);
  * The machine's monitor (gemu/monitor.h): its drives and input ports are
  * the Blocks and Input menus', and the menus work through its commands
  * (stop / cont, system_reset, screendump, change, eject, device_add,
- * device_del), as GEMU's.  Ctrl+Alt+2 opens the monitor window. */
+ * device_del), as GEMU's.  Ctrl+Alt+2 opens the monitor window (with N
+ * heads, Ctrl+Alt+N+1: Ctrl+Alt+1..N pick the head, as GEMU's). */
 void gemu_display_set_monitor(GemuDisplay *d, GemuMonitor *mon);
 /* The title's [Paused], and the wait: the machine's loop sets it from
  * gemu_monitor_is_paused(), as GEMU's. */
 void gemu_display_set_paused(GemuDisplay *d, bool paused);
 /* reset keys: every binding back to its default (a GemuDisplay *ud) */
 void gemu_display_reset_input_bindings_ud(void *ud);
+
+/* ── Debug menu ──────────────────────────────────────────────────────────────
+ * Machine tools listed under the window's Debug menu, e.g. the 2600's
+ * Reload Cartridge. */
+#define GEMU_DISPLAY_MAX_DEBUG_ITEMS 8
+void gemu_display_add_debug_item(GemuDisplay *d, const char *label,
+                                 void (*activate)(void *ud), void *ud);
+
+/* ── Monitors ────────────────────────────────────────────────────────────────
+ * A machine with several pictures to show (e.g. the 2600's TV picture and
+ * its full-frame debug view) registers one head per monitor, head 0 being
+ * the one the display was created with.  The window shows one head at a
+ * time, chosen from the View menu (or Ctrl+Alt+1..9, as in QEMU); the
+ * machine renders gemu_display_head() at that head's size.  (GEMU's View >
+ * Detach isn't here: Windows 3.1 gets one window.) */
+#define GEMU_DISPLAY_MAX_HEADS 8
+typedef struct {
+    const char *name;                 /* e.g. "Full frame (debug)" */
+    int         width, height;        /* framebuffer size */
+    int         aspect_w, aspect_h;   /* shown shape; 0 = square pixels */
+} GemuDisplayHead;
+
+void gemu_display_set_heads(GemuDisplay *d, const GemuDisplayHead *heads, int n);
+int  gemu_display_head(const GemuDisplay *d);
+void gemu_display_select_head(GemuDisplay *d, int head);
+/* True for the head the window shows. */
+bool gemu_display_head_shown(const GemuDisplay *d, int head);
+/* A head's frame, as gemu_display_render_indexed_rows(); not drawn unless
+ * the window shows that head. */
+void gemu_display_render_head_rows(GemuDisplay *d, int head, const uint8_t *const *rows,
+                                   const uint32_t *pal, unsigned mask, int w, int h);
 
 /* ── Window titles ───────────────────────────────────────────────────────────
  * "GEMU", or "GEMU (name)" when the user passed -name, with " [Paused]"

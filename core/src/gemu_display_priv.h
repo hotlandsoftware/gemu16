@@ -25,6 +25,15 @@ struct GemuDisplay {
 
     GemuMonitor *monitor;   /* its drives and ports, pausing, the menus' commands */
 
+    /* Monitors (gemu_display_set_heads); n_heads 0 = just the one */
+    GemuDisplayHead heads[GEMU_DISPLAY_MAX_HEADS];
+    char            head_names[GEMU_DISPLAY_MAX_HEADS][48];
+    int             n_heads, head;
+    /* Debug menu items */
+    struct { char label[48]; void (*activate)(void *ud); void *ud; }
+                    debug_items[GEMU_DISPLAY_MAX_DEBUG_ITEMS];
+    int             n_debug_items;
+
     /* Frame skip (gemu_display.c) */
     bool     skipped;       /* the last frame wasn't drawn */
     uint32_t last_frame_ms;
@@ -52,6 +61,8 @@ struct GemuDisplay {
     void     (*do_draw)     (struct GemuDisplay *);   /* what's been taken in since the last */
     uint32_t (*do_poll)     (struct GemuDisplay *);   /* returns new held mask */
     void     (*do_set_title)(struct GemuDisplay *, const char *);
+    /* Another picture size and shape, at the window's whole-number scale */
+    void     (*do_set_geometry)(struct GemuDisplay *, int w, int h, int aspect_w, int aspect_h);
     bool     (*do_is_key_held)(struct GemuDisplay *, const char *name);
     void     (*do_destroy)  (struct GemuDisplay *);
     void      *backend;

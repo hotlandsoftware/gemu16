@@ -154,6 +154,8 @@ void gemu_monitor_set_addr_mask(GemuMonitor *mon, uint32_t mask);
 
 /* ── Symbols (monitor_symbols.c) ──────────────────────────────────────── */
 int         gemu_monitor_load_symbols(GemuMonitor *mon, const char *path);
+/* Load the symbols' file again if it changed since (true: it did, and loaded). */
+bool        gemu_monitor_reload_symbols_if_changed(GemuMonitor *mon);
 void        gemu_monitor_clear_symbols(GemuMonitor *mon);
 const char *gemu_monitor_symbol_name(const GemuMonitor *mon, uint32_t addr);
 bool        gemu_monitor_symbol_value(const GemuMonitor *mon, const char *name, uint32_t *value);

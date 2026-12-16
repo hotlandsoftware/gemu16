@@ -6,9 +6,11 @@
  *   Input    Add device... (from a list), one submenu per input port (what's
  *            in it; change it, unplug it), one entry per input device (its
  *            keys), reset bindings
+ *   Debug    the machine's tools (machines that have some)
+ *   View     which monitor to show (machines with several)
  *   Help     About GEMU
  *
- * (GEMU's others - Debug, View, Netplay - come with what they work on.)
+ * (GEMU's others - Hex Editor, Netplay - come with what they work on.)
  * Actions go through the machine's monitor, so the menus do exactly what
  * the equivalent monitor command does, as GEMU's.
  */
@@ -241,6 +243,21 @@ static void add_port_menus(GemuDisplay *d, GemuMenu *input, const int *page_of_p
     }
 }
 
+/* ── Debug / View ────────────────────────────────────────────────────────── */
+
+static void debug_item(void *ud, int i) {
+    GemuDisplay *d = ud;
+    d->debug_items[i].activate(d->debug_items[i].ud);
+}
+
+static bool head_is(void *ud, int head) {
+    return gemu_display_head(ud) == head;
+}
+
+static void select_head(void *ud, int head) {
+    gemu_display_select_head(ud, head);
+}
+
 /* ── Input / Help ────────────────────────────────────────────────────────── */
 
 static void input_config(void *ud, int page) {
@@ -319,6 +336,23 @@ GemuMenu *gemu_display_build_menubar(GemuDisplay *d) {
         }
         gemu_menu_add_separator(input);
         gemu_menu_add(input, GEMU_MENU_ACTION, "Reset bindings to defaults", reset_bindings, d, 0);
+    }
+
+    if (d->n_debug_items) {
+        GemuMenu *debug = gemu_menu_add_submenu(bar, "Debug");
+        for (int i = 0; i < d->n_debug_items; i++)
+            gemu_menu_add(debug, GEMU_MENU_ACTION, d->debug_items[i].label, debug_item, d, i);
+    }
+
+    /* View: which monitor the window shows, on machines with several */
+    if (d->n_heads > 1) {
+        GemuMenu *view = gemu_menu_add_submenu(bar, "View");
+        for (int i = 0; i < d->n_heads; i++) {
+            it = gemu_menu_add(view, GEMU_MENU_RADIO, d->heads[i].name, select_head, d, i);
+            if (!it) continue;
+            it->checked = head_is;
+            if (i < 9) snprintf(it->shortcut, sizeof(it->shortcut), "Ctrl+Alt+%d", i + 1);
+        }
     }
 
     if (d->ui_about) {

@@ -7,6 +7,11 @@
  * stretching.  The strips are 8-bit DIBs, stored bottom row first (3.1 has no
  * top-down DIBs), and never pass 64 KB.  The frame is kept in bands of rows,
  * each in a segment of its own, so it may be bigger than 64 KB.
+ *
+ * On a screen of 256 colours or fewer, where Windows keeps a palette, the
+ * frame's colours are a logical palette of the window's, realized when it
+ * draws, and the strips index it (DIB_PAL_COLORS); without one every colour
+ * would be the nearest of the screen's 20 fixed ones.
  */
 #include "gemu/video_win16.h"
 #include "gemu/console.h"
@@ -32,6 +37,16 @@ struct GemuVideoWin16 {
         BITMAPINFOHEADER h;
         RGBQUAD          pal[256];
     } bmi;
+    /* A palette screen: the frame's colours (hpal), and the strip's
+     * BITMAPINFO for them, colour i being entry i (DIB_PAL_COLORS) */
+    bool      palette_screen;
+    HPALETTE  hpal;
+    unsigned  hpal_n;              /* its entries */
+    bool      hpal_stale;          /* bmi.pal has changed since */
+    struct {
+        BITMAPINFOHEADER h;
+        WORD             idx[256];
+    } bmi_idx;
     int       sc_x, sc_y, sc_w, sc_h;  /* the picture rect the strip and xmap are for */
     bool      sc_valid;
     uint8_t  *strip;
@@ -123,11 +138,79 @@ static void draw_area(GemuVideoWin16 *v, HDC dc, int sx0, int sy0, int sx1, int 
             const uint8_t *in = v->fb[sy];
             for (int i = 0; i < cols; i++) out[i] = in[xmap[i]] & m;
         }
-        v->bmi.h.biWidth  = stride;
-        v->bmi.h.biHeight = rows;
-        SetDIBitsToDevice(dc, v->sc_x + dx0, v->sc_y + y0, cols, rows, 0, 0, 0, rows,
-                          v->strip, (BITMAPINFO *)&v->bmi, DIB_RGB_COLORS);
+        if (v->hpal) {
+            v->bmi_idx.h.biWidth  = stride;
+            v->bmi_idx.h.biHeight = rows;
+            SetDIBitsToDevice(dc, v->sc_x + dx0, v->sc_y + y0, cols, rows, 0, 0, 0, rows,
+                              v->strip, (BITMAPINFO *)&v->bmi_idx, DIB_PAL_COLORS);
+        } else {
+            v->bmi.h.biWidth  = stride;
+            v->bmi.h.biHeight = rows;
+            SetDIBitsToDevice(dc, v->sc_x + dx0, v->sc_y + y0, cols, rows, 0, 0, 0, rows,
+                              v->strip, (BITMAPINFO *)&v->bmi, DIB_RGB_COLORS);
+        }
     }
+}
+
+/* A palette screen: hpal made to hold bmi.pal's colours, if they've changed.
+ * (With no palette to be had the colours are the nearest fixed ones.) */
+static void update_hpal(GemuVideoWin16 *v) {
+    if (!v->palette_screen || !v->hpal_stale) return;
+    unsigned n = v->mask + 1;
+    PALETTEENTRY e[256];
+    for (unsigned i = 0; i < n; i++) {
+        e[i].peRed   = v->bmi.pal[i].rgbRed;
+        e[i].peGreen = v->bmi.pal[i].rgbGreen;
+        e[i].peBlue  = v->bmi.pal[i].rgbBlue;
+        e[i].peFlags = 0;
+    }
+    if (v->hpal && v->hpal_n != n) {
+        if (ResizePalette(v->hpal, n)) v->hpal_n = n;
+        else { DeleteObject(v->hpal); v->hpal = NULL; }
+    }
+    if (!v->hpal) {
+        struct { WORD ver, n; PALETTEENTRY e[256]; } lp;
+        lp.ver = 0x300;
+        lp.n = (WORD)n;
+        memcpy(lp.e, e, n * sizeof(e[0]));
+        v->hpal = CreatePalette((LOGPALETTE *)&lp);
+        v->hpal_n = v->hpal ? n : 0;
+    } else {
+        SetPaletteEntries(v->hpal, 0, n, e);
+    }
+    v->bmi_idx.h.biClrUsed = n;
+    v->hpal_stale = false;
+}
+
+/* Draw into dc with the frame's colours: hpal selected and realized (in the
+ * background if force_bg); what was selected, to give back to unselect(). */
+static HPALETTE select_hpal(GemuVideoWin16 *v, HDC dc, bool force_bg) {
+    update_hpal(v);
+    if (!v->hpal) return NULL;
+    HPALETTE old = SelectPalette(dc, v->hpal, force_bg);
+    RealizePalette(dc);
+    return old;
+}
+
+static void unselect_hpal(HDC dc, HPALETTE old) {
+    if (old) SelectPalette(dc, old, TRUE);
+}
+
+/* WM_QUERYNEWPALETTE / WM_PALETTECHANGED: the frame's colours given the
+ * system palette again, and redrawn if what they map to changed. */
+static bool realize_and_redraw(GemuVideoWin16 *v, bool force_bg) {
+    if (!v->palette_screen || (!v->hpal && !v->hpal_stale)) return false;
+    HDC dc = GetDC(v->hwnd);
+    update_hpal(v);
+    UINT changed = 0;
+    if (v->hpal) {
+        HPALETTE old = SelectPalette(dc, v->hpal, force_bg);
+        changed = RealizePalette(dc);
+        SelectPalette(dc, old, TRUE);
+    }
+    ReleaseDC(v->hwnd, dc);
+    if (changed) InvalidateRect(v->hwnd, NULL, FALSE);
+    return changed != 0;
 }
 
 /* The whole client area: the picture and black bars around it. */
@@ -145,7 +228,9 @@ static void paint(GemuVideoWin16 *v, HDC dc) {
             FillRect(dc, &bars[i], GetStockObject(BLACK_BRUSH));
     bool remade;
     if (picture_ready(v, &remade)) {
+        HPALETTE old = select_hpal(v, dc, false);
         draw_area(v, dc, 0, 0, v->fb_w, v->fb_h);
+        unselect_hpal(dc, old);
     } else {
         SetRect(&c, x, y, x + w, y + h);
         FillRect(dc, &c, GetStockObject(BLACK_BRUSH));
@@ -165,6 +250,7 @@ static bool set_palette(GemuVideoWin16 *v, const uint32_t *pal, unsigned mask) {
             changed = true;
         }
     }
+    if (changed) v->hpal_stale = true;
     v->mask = mask;
     v->bmi.h.biClrUsed = mask + 1;
     return changed;
@@ -245,10 +331,12 @@ void gemu_video_win16_draw(GemuVideoWin16 *v) {
         HDC dc = GetDC(v->hwnd);
         bool remade;
         if (picture_ready(v, &remade)) {
+            HPALETTE old = select_hpal(v, dc, false);
             if (remade)
                 draw_area(v, dc, 0, 0, v->fb_w, v->fb_h);
             else if (v->pend_x1 >= 0)
                 draw_area(v, dc, v->pend_x0, v->pend_y0, v->pend_x1 + 1, v->pend_y1 + 1);
+            unselect_hpal(dc, old);
         }
         ReleaseDC(v->hwnd, dc);
     }
@@ -277,6 +365,11 @@ LRESULT CALLBACK __export gemu_video_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPA
     }
     case WM_SIZE:
         InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    case WM_QUERYNEWPALETTE:         /* coming to the front: our colours first */
+        return realize_and_redraw(v, false);
+    case WM_PALETTECHANGED:          /* another window's palette: map to what's left */
+        if ((HWND)wp != hwnd) realize_and_redraw(v, true);
         return 0;
     }
     LRESULT result = 0;
@@ -331,6 +424,13 @@ GemuVideoWin16 *gemu_video_win16_create(const GemuVideoWin16Spec *spec) {
     v->bmi.h.biPlanes      = 1;
     v->bmi.h.biBitCount    = 8;
     v->bmi.h.biCompression = BI_RGB;
+    v->bmi_idx.h = v->bmi.h;
+    for (int i = 0; i < 256; i++) v->bmi_idx.idx[i] = (WORD)i;
+    {
+        HDC sdc = GetDC(NULL);
+        v->palette_screen = (GetDeviceCaps(sdc, RASTERCAPS) & RC_PALETTE) != 0;
+        ReleaseDC(NULL, sdc);
+    }
     v->pend_x1 = -1;
     v->width = spec->width;
     v->height = spec->height;
@@ -364,6 +464,7 @@ void gemu_video_win16_destroy(GemuVideoWin16 *v) {
         SetWindowLong(v->hwnd, 0, 0L);
         DestroyWindow(v->hwnd);
     }
+    if (v->hpal) DeleteObject(v->hpal);
     free_fb(v);
     free(v->strip);
     free(v->xmap);
@@ -387,4 +488,24 @@ void gemu_video_win16_set_title(GemuVideoWin16 *v, const char *title) {
 void gemu_video_win16_menu_changed(GemuVideoWin16 *v) {
     if (!IsIconic(v->hwnd) && !IsZoomed(v->hwnd))
         set_client_size(v, v->want_w, v->want_h);
+}
+
+void gemu_video_win16_set_geometry(GemuVideoWin16 *v, int w, int h, int aspect_w, int aspect_h) {
+    int px, py, pw, ph, scale;
+    long cw, ch;
+    if (!v || w <= 0 || h <= 0) return;
+    gemu_video_win16_picture_rect(v, &px, &py, &pw, &ph);
+    scale = v->width > 0 ? (pw + v->width / 2) / v->width : 1;     /* nearest */
+    if (scale < 1) scale = 1;
+    while (scale > 1 && ((long)w * scale > 4000 || (long)h * scale > 4000)) scale--;
+    v->width = w;
+    v->height = h;
+    v->aspect_w = aspect_w;
+    v->aspect_h = aspect_h;
+    v->sc_valid = false;
+    cw = (long)w * scale;
+    ch = aspect_w > 0 && aspect_h > 0 ? cw * aspect_h / aspect_w : (long)h * scale;
+    InvalidateRect(v->hwnd, NULL, TRUE);
+    if (IsIconic(v->hwnd) || IsZoomed(v->hwnd)) return;
+    set_client_size(v, (int)cw, (int)ch);
 }

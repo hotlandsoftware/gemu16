@@ -10,7 +10,7 @@
 #define MEDIA_DEVICE_MAX 4
 #define ROM_ENTRY_MAX    16
 #define BP_MAX           32
-#define MON_BIND_MAX     16
+#define MON_BIND_MAX     32   /* (the Atari 2600 binds 19) */
 #define INPUT_PORT_MAX   4
 
 typedef struct {
@@ -99,6 +99,7 @@ struct GemuMonitor {
     MonSymbol      *syms;            /* symbols loaded from an assembler's output */
     int             n_syms, cap_syms;
     char            sym_path[260];
+    long            sym_mtime;       /* its time when loaded (GEMU's int64_t) */
     uint32_t        addr_mask;       /* address lines decoded (mirrors); 0 = all */
 };
 

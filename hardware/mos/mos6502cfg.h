@@ -7,7 +7,7 @@
 
 /* GEMU's hardware/mos/mos6502cfg.h: the mos family's configuration, as far
  * as the machines here use it (the generic machine, the Apple I, the KIM-1,
- * 5 Clown and Magic Fly). */
+ * 5 Clown, Magic Fly and the Atari 2600). */
 
 typedef enum {
     MOS_MACHINE_GENERIC,
@@ -15,6 +15,7 @@ typedef enum {
     MOS_MACHINE_KIM1,   /* MOS KIM-1 single-board computer */
     MOS_MACHINE_5CLOWN,  /* IGS "Five Clown" arcade video poker (dual 6502) */
     MOS_MACHINE_MAGICFLY, /* misc/magicfly.cpp hardware: Magic Fly, 7 e Mezzo */
+    MOS_MACHINE_ATARI2600, /* Atari 2600 VCS (6507 + TIA + 6532 RIOT) */
 } MosMachineType;
 
 typedef enum {
@@ -35,12 +36,23 @@ static inline void mos_cpu_apply(Mos6502 *cpu, MosCpuType type) {
 typedef enum {
     MOS_SOUND_NONE,
     MOS_SOUND_PCSPK,            /* magicfly/7mezzo: 1-bit delta-sigma bitstream DAC */
+    MOS_SOUND_TIA,              /* Atari 2600 TIA audio */
 } MosSoundType;
 
 /* Composable arcade sound cards (-soundhw ay8910,msm6295: 5clown's), ORed
  * into MosConfig.sound_hw_mask. */
 #define MOS_SOUNDHW_AY8910  0x01u
 #define MOS_SOUNDHW_OKI6295 0x02u
+
+/* Atari 2600 controller ports (-device cx40 / cx10 / cx30). */
+typedef enum {
+    A2600_CTRL_NONE = 0,
+    A2600_CTRL_CX40,     /* CX40 joystick (1978) */
+    A2600_CTRL_CX10,     /* CX10 joystick (1977) - electrically the same as a CX40 */
+    A2600_CTRL_CX30,     /* CX30 paddle pair */
+} A2600Controller;
+
+#define A2600_PORTS 2
 
 typedef enum {
     MOS_CG_AUTO,
@@ -71,7 +83,12 @@ typedef struct MosConfig {
     uint32_t        sound_hw_mask; /* MOS_SOUNDHW_* bits (5clown: AY8910/OKI6295) */
     MosCharGenType  char_gen;
     bool            char_gen_explicit;
+    const char     *cart_path;   /* cartridge file (the Atari 2600's) */
     bool            is_7mezzo;   /* MOS_MACHINE_MAGICFLY game variant: "7 e Mezzo" vs Magic Fly */
+    A2600Controller a2600_ports[A2600_PORTS]; /* Atari 2600 left/right controller jacks */
+    int             n_a2600_ports;
+    bool            is_secam;    /* SECAM TV (Atari 2600: 8-colour palette) */
+    bool            is_pal;      /* PAL: 312 lines, ~50 Hz frame rate */
     bool            devices_none; /* -device none: suppress default input devices */
     const char     *machine_opts; /* -M NAME,OPTS: the OPTS */
     const char     *machine_name; /* the -M machine (an alias: its own name), NULL = the main one */

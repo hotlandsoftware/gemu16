@@ -191,7 +191,8 @@ bool gemu_args_parse(int argc, char **argv,
                          "          programs have no console)\n"
                          "  vc      the same\n"
                          "  none    disable monitor\n"
-                         "Without -monitor, Ctrl+Alt+2 opens the monitor window.\n");
+                         "Without -monitor, Ctrl+Alt+2 opens the monitor window (Ctrl+Alt+3\n"
+                         "with two pictures to choose from, as the Atari 2600's).\n");
                 gemu_exit(0);
             }
             if (!gemu_monitor_set_default(v)) {

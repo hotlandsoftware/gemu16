@@ -19,6 +19,7 @@
  * as GEMU does without -vnc and -nic.
  */
 #include "monitor_priv.h"
+#include "gemu/console.h"
 #include "gemu/gemu_display.h"
 
 #include <ctype.h>
@@ -370,14 +371,14 @@ bool gemu_monitor_bind(GemuMonitor *mon, const char *name,
     if (!mon || !name || !fn) return false;
     const MonCmdDef *def = find_def(name);
     if (!def || strcasecmp(def->name, name) != 0) {
-        fprintf(stderr, "monitor: cannot bind '%s': not in the command table "
-                        "(add it to mon_cmds[] in core/src/monitor_cmds.c)\n", name);
+        gemu_err("monitor: cannot bind '%s': not in the command table "
+                 "(add it to mon_cmds[] in core/src/monitor_cmds.c)\n", name);
         return false;
     }
     MonBinding *b = (MonBinding *)find_binding(mon, def);
     if (!b) {
         if (mon->n_bindings >= MON_BIND_MAX) {
-            fprintf(stderr, "monitor: too many bound commands\n");
+            gemu_err("monitor: too many bound commands\n");
             return false;
         }
         b = &mon->bindings[mon->n_bindings++];

@@ -6,7 +6,9 @@
  *
  * Alt or F10 puts focus on the menu bar, as in any Windows program, and so
  * does Ctrl+Shift+Tab, the SDL window's menu key.  Keys a machine binds,
- * Alt included, go to the machine.  Ctrl+Alt+2 opens the monitor window.
+ * Alt included, go to the machine.  Ctrl+Alt+2 opens the monitor window; on
+ * a machine with several pictures Ctrl+Alt+1..N picks one, as in GEMU, and
+ * the monitor is the console after them, as in QEMU (Ctrl+Alt+3 after two).
  */
 #include "gemu_display_priv.h"
 #include "gemu/video_win16.h"
@@ -156,8 +158,17 @@ static bool on_message(void *ud, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRES
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
     case WM_KEYUP:   case WM_SYSKEYUP: {
         bool down = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
-        if (down && wp == '2' && ctrl_down() && GetKeyState(VK_MENU) < 0) {
-            /* the monitor, as QEMU's Ctrl+Alt+2 */
+        if (down && d->n_heads > 1 && wp >= '1' && wp < '1' + d->n_heads && ctrl_down() &&
+            GetKeyState(VK_MENU) < 0) {
+            /* Ctrl+Alt+1..9 switches monitors, as in QEMU (and GEMU) */
+            release_all_keys(b);
+            gemu_display_select_head(d, (int)(wp - '1'));
+            return true;
+        }
+        if (down && wp == '1' + (d->n_heads > 1 ? d->n_heads : 1) && ctrl_down() &&
+            GetKeyState(VK_MENU) < 0) {
+            /* the monitor, as QEMU's: the console after the pictures'
+             * (Ctrl+Alt+2, or 3 after two) */
             release_all_keys(b);
             gemu_monitor_window_show(d->monitor);
             return true;
@@ -255,6 +266,14 @@ static bool w16_do_is_key_held(GemuDisplay *d, const char *name) {
 static void w16_do_set_title(GemuDisplay *d, const char *title) {
     W16Backend *b = d->backend;
     gemu_video_win16_set_title(b->video, title);
+}
+
+/* Another monitor: its picture, at the scale the window has now */
+static void w16_do_set_geometry(GemuDisplay *d, int w, int h, int aspect_w, int aspect_h) {
+    W16Backend *b = d->backend;
+    b->fb_w = w > 0 ? w : 1;
+    b->fb_h = h > 0 ? h : 1;
+    gemu_video_win16_set_geometry(b->video, w, h, aspect_w, aspect_h);
 }
 
 static void w16_do_destroy(GemuDisplay *d) {
@@ -407,6 +426,7 @@ GemuDisplay *gemu_display_win16_create(const GemuDisplayConfig *cfg) {
     d->do_draw         = w16_do_draw;
     d->do_poll         = w16_do_poll;
     d->do_set_title    = w16_do_set_title;
+    d->do_set_geometry = w16_do_set_geometry;
     d->do_is_key_held  = w16_do_is_key_held;
     d->do_destroy      = w16_do_destroy;
     d->ui_about        = w16_ui_about;

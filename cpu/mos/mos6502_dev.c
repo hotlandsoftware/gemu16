@@ -1,6 +1,7 @@
 /* The 6502 as a core device: see mos6502_dev.h. */
 #include "mos6502_dev.h"
 #include "mos6502cfg.h"
+#include "mos6502_state.h"
 #include "gemu/dev/line.h"
 #include "gemu/dev/option.h"
 #include "gemu/dev/state.h"
@@ -32,29 +33,17 @@ static const GemuOptionDef cpu_opts[] = {
     { NULL, NULL, 0, NULL, 0, 0, NULL },
 };
 
-/* Mos6502, in order (GEMU's mos6502_state.c).  Excluded: the bus (mem_read,
- * mem_write, mem_ud, mem, direct: the machine's wiring) and the trap (the
- * machine's, set again by it). */
-#define M(member) (ok &= GEMU_STATE_MEMBER(d, "", x, member))
 static bool cpu_init(GemuDevice *d) {
     Cpu *c = d->priv;
     Mos6502 *x = &c->cpu;
     static const MosCpuType types[] = { MOS_CPU_6502, MOS_CPU_2A03, MOS_CPU_2A07, MOS_CPU_6501,
                                         MOS_CPU_6507 };
-    bool ok = true;
     mos6502_init(x);
     mos_cpu_apply(x, types[gemu_opt_choice(d, "variant")]);
-    M(A); M(X); M(Y); M(SP); M(PC); M(P);
-    M(cycle_count); M(insn_count); M(cycle_hi); M(insn_hi);
-    M(irq); M(nmi);
-    M(decimal_disable); M(addr_mask); M(no_int_pins); M(dummy_cycles);
-    M(dummy_addr); M(cycle_polling);
-    M(poll_nmi); M(poll_irq);
-    M(rdy_halted);
-    return ok && (c->nmi = gemu_line_in(d, "nmi", nmi_in, c, 0)) != NULL &&
+    return mos6502_state_add(d, "", x) &&
+           (c->nmi = gemu_line_in(d, "nmi", nmi_in, c, 0)) != NULL &&
            (c->irq = gemu_line_in(d, "irq", irq_in, c, 0)) != NULL;
 }
-#undef M
 
 static void cpu_describe(GemuDevice *d, char *buf, size_t len) {
     const Mos6502 *c = gemu_mos6502(d);

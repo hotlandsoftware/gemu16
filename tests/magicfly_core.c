@@ -5,8 +5,11 @@
  * RAM, the picture's colours and the DAC's sound each few frames, the NVRAM
  * file, and what the monitor says.  GEMU steps the CPU an instruction at a
  * time; this port does only while the DAC is heard or there are
- * breakpoints (mf_checks: the same either way).
+ * breakpoints (mf_checks: the same either way).  A Windows program: two
+ * machines (each with its 64 KB screen) and the program no longer fit in
+ * DOS's 640K; it writes OUT.TXT and ends Windows (tests/run_win.sh).
  */
+#include "gemu/video_win16.h"           /* (windows.h, first) */
 #include "gemu/audio_out.h"
 static GemuAudioOut *mf_audio_open(const char *who, long rate);
 static void mf_audio_queue(GemuAudioOut *a, const float *samples, size_t n);
@@ -147,7 +150,15 @@ static void mf_checks(void) {
     remove("MF-GFX2.ROM");
 }
 
-int main(void) {
+static void win_done(void) {
+    fflush(stdout);
+    ExitWindows(0, 0);
+}
+
+int PASCAL WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show) {
+    (void)inst; (void)prev; (void)cmd; (void)show;
+    if (!freopen("OUT.TXT", "w", stdout)) return 1;
+    atexit(win_done);
     magicfly_script();
     CHECK(at_line == N_GOLDEN);
     mf_checks();

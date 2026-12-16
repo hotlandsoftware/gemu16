@@ -223,3 +223,53 @@ bool gemu_display_should_quit(const GemuDisplay *d) { return d->quit; }
 bool gemu_display_reset_requested(const GemuDisplay *d) { return d->reset; }
 void gemu_display_clear_flags(GemuDisplay *d) { d->quit = d->reset = false; }
 bool gemu_display_is_paused(const GemuDisplay *d) { return d->paused; }
+
+/* ── Debug menu, monitors ────────────────────────────────────────────────── */
+
+void gemu_display_add_debug_item(GemuDisplay *d, const char *label,
+                                 void (*activate)(void *ud), void *ud) {
+    int i;
+    if (!d || !activate || d->n_debug_items >= GEMU_DISPLAY_MAX_DEBUG_ITEMS) return;
+    i = d->n_debug_items++;
+    snprintf(d->debug_items[i].label, sizeof(d->debug_items[i].label), "%s", label);
+    d->debug_items[i].activate = activate;
+    d->debug_items[i].ud = ud;
+    if (d->ui_menus_changed) d->ui_menus_changed(d);
+}
+
+void gemu_display_set_heads(GemuDisplay *d, const GemuDisplayHead *heads, int n) {
+    if (!d) return;
+    if (n > GEMU_DISPLAY_MAX_HEADS) n = GEMU_DISPLAY_MAX_HEADS;
+    for (int i = 0; i < n; i++) {
+        d->heads[i] = heads[i];
+        snprintf(d->head_names[i], sizeof(d->head_names[i]), "%s",
+                 heads[i].name ? heads[i].name : "Monitor");
+        d->heads[i].name = d->head_names[i];
+    }
+    d->n_heads = n;
+    d->head = 0;
+    if (d->ui_menus_changed) d->ui_menus_changed(d);
+}
+
+int gemu_display_head(const GemuDisplay *d) {
+    return d ? d->head : 0;
+}
+
+bool gemu_display_head_shown(const GemuDisplay *d, int head) {
+    return d && head == d->head;
+}
+
+void gemu_display_render_head_rows(GemuDisplay *d, int head, const uint8_t *const *rows,
+                                   const uint32_t *pal, unsigned mask, int w, int h) {
+    if (d && head == d->head) gemu_display_render_indexed_rows(d, rows, pal, mask, w, h);
+}
+
+/* Switch the window to another monitor, keeping its whole-number scale. */
+void gemu_display_select_head(GemuDisplay *d, int head) {
+    const GemuDisplayHead *h;
+    if (!d || head < 0 || head >= d->n_heads || head == d->head) return;
+    h = &d->heads[head];
+    d->head = head;
+    if (d->do_set_geometry)
+        d->do_set_geometry(d, h->width, h->height, h->aspect_w, h->aspect_h);
+}

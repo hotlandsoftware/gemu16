@@ -52,6 +52,9 @@ void gemu_video_win16_set_title(GemuVideoWin16 *v, const char *title);
 /* Where the picture is drawn in the client area: the window resizes freely
  * and the picture is fitted with its aspect ratio. */
 void gemu_video_win16_picture_rect(const GemuVideoWin16 *v, int *x, int *y, int *w, int *h);
+/* Another picture size and shape (w x h, aspect_w:aspect_h, 0 = square
+ * pixels): the window keeps its whole-number scale. */
+void gemu_video_win16_set_geometry(GemuVideoWin16 *v, int w, int h, int aspect_w, int aspect_h);
 /* The menu bar was attached or changed: give the picture back its size. */
 void gemu_video_win16_menu_changed(GemuVideoWin16 *v);
 

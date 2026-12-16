@@ -10,6 +10,8 @@
  *   u8 'E'
  * Strings: u64 length, the bytes. */
 #include "dev_priv.h"
+#include <dos.h>
+#include <malloc.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,7 +19,8 @@
 
 #define STATE_MAGIC   "GEMUSTAT"
 #define STATE_VERSION 1u
-#define STATE_MAX     65500u       /* one block of memory */
+#define STATE_MAX     65500u       /* in memory: one block */
+#define FILE_MAX      0x1000000ul  /* in a file: 16 MB (GEMU16) */
 
 /* ── Streams ──────────────────────────────────────────────────────────────── */
 
@@ -25,7 +28,7 @@ void gemu_state_write(GemuStateWriter *w, const void *p, size_t n) {
     if (w->failed || !n)
         return;
     if (w->f) {
-        if (n > STATE_MAX - w->len || fwrite(p, 1, n, w->f) != n) {
+        if (n > FILE_MAX - w->len || fwrite(p, 1, n, w->f) != n) {
             w->failed = true;
             return;
         }
@@ -34,19 +37,19 @@ void gemu_state_write(GemuStateWriter *w, const void *p, size_t n) {
     }
     if (n > w->cap - w->len) {
         uint32_t cap = w->cap ? w->cap : 4096;
-        while (cap < (uint32_t)w->len + n)
+        while (cap < w->len + n)
             cap *= 2;
         if (cap > STATE_MAX)
             cap = STATE_MAX;
-        uint8_t *b = (uint32_t)w->len + n > cap ? NULL : realloc(w->buf, (size_t)cap);
+        uint8_t *b = w->len + n > cap ? NULL : realloc(w->buf, (size_t)cap);
         if (!b) {
             w->failed = true;
             return;
         }
         w->buf = b;
-        w->cap = (size_t)cap;
+        w->cap = cap;
     }
-    memcpy(w->buf + w->len, p, n);
+    memcpy(w->buf + (size_t)w->len, p, n);
     w->len += n;
 }
 
@@ -59,10 +62,24 @@ void gemu_sw_str(GemuStateWriter *w, const char *s) {
     gemu_state_write(w, s, n);
 }
 
+/* n bytes from huge memory, in the pieces that stay within its 64 KB
+ * segments (a block from halloc() starts one) */
+static void huge_copy(void *dst, const uint8_t __huge *src, size_t n) {
+    uint8_t *d = dst;
+    while (n) {
+        uint32_t room = 0x10000ul - FP_OFF(src);
+        size_t k = room < n ? (size_t)room : n;
+        memcpy(d, (const uint8_t *)src, k);
+        d += k;
+        src += k;
+        n -= k;
+    }
+}
+
 bool gemu_state_read(GemuStateReader *r, void *p, size_t n) {
     if (n > r->left)
         return false;
-    memcpy(p, r->p, n);
+    huge_copy(p, r->p, n);
     r->p += n;
     r->left -= n;
     return true;
@@ -71,7 +88,7 @@ bool gemu_state_read(GemuStateReader *r, void *p, size_t n) {
 bool gemu_sr_u8(GemuStateReader *r, uint8_t *v) { return gemu_state_read(r, v, 1); }
 bool gemu_sr_u64(GemuStateReader *r, uint64_t *v) { return gemu_state_read(r, v, 8); }
 bool gemu_state_read_u32(GemuStateReader *r, uint32_t *v) { return gemu_state_read(r, v, 4); }
-size_t gemu_state_left(const GemuStateReader *r) { return r->left; }
+uint32_t gemu_state_left(const GemuStateReader *r) { return r->left; }
 
 void gemu_state_refuse(GemuStateReader *r, const char *fmt, ...) {
     va_list ap;
@@ -84,6 +101,7 @@ bool gemu_sr_str(GemuStateReader *r, char *buf, size_t cap) {
     uint64_t n;
     if (!gemu_sr_u64(r, &n) || n >= cap || n > r->left)
         return false;
+    /* (n < cap: a size_t) */
     gemu_state_read(r, buf, (size_t)n);
     buf[n] = 0;
     return true;
@@ -148,6 +166,29 @@ bool gemu_state_add(GemuDevice *d, const char *name, void *ptr, size_t elem, siz
     it->ptr = ptr;
     it->elem = elem;
     it->count = count;
+    return true;
+}
+
+bool gemu_state_add_blocks(GemuDevice *d, const char *name, void *const *blocks, size_t bytes,
+                           unsigned n) {
+    if (!d || !d->core)
+        return false;
+    bool bad = !blocks || !bytes || !n || n > 64;
+    for (unsigned i = 0; !bad && i < n; i++)
+        bad = !blocks[i];
+    if (bad) {
+        if (!d->core->state_error[0])
+            snprintf(d->core->state_error, sizeof d->core->state_error,
+                     "%s: state item \"%s\": no memory or no size", d->path, name ? name : "(null)");
+        return false;
+    }
+    GemuStateItem *it = new_item(d, name);
+    if (!it)
+        return false;
+    it->blocks = blocks;
+    it->nblocks = n;
+    it->elem = (uint32_t)bytes * n;
+    it->count = 1;
     return true;
 }
 
@@ -269,11 +310,11 @@ bool gemu_state_add_table(GemuDevice *d, const char *name, void *base, size_t st
 /* ── Saving ───────────────────────────────────────────────────────────────── */
 
 /* Fill in a length written earlier as 0, at offset `at`. */
-static void patch_u64(GemuStateWriter *w, size_t at, uint64_t v) {
+static void patch_u64(GemuStateWriter *w, uint32_t at, uint64_t v) {
     if (w->failed)
         return;
     if (!w->f) {
-        memcpy(w->buf + at, &v, 8);
+        memcpy(w->buf + (size_t)at, &v, 8);
         return;
     }
     if (fseek(w->f, (long)at, SEEK_SET) || fwrite(&v, 8, 1, w->f) != 1 ||
@@ -282,13 +323,13 @@ static void patch_u64(GemuStateWriter *w, size_t at, uint64_t v) {
 }
 
 /* A section: tag, length (patched), payload. */
-static size_t begin_section(GemuStateWriter *w, uint8_t tag) {
+static uint32_t begin_section(GemuStateWriter *w, uint8_t tag) {
     gemu_sw_u8(w, tag);
-    size_t at = w->len;
+    uint32_t at = w->len;
     gemu_sw_u64(w, 0);
     return at;
 }
-static void end_section(GemuStateWriter *w, size_t at) {
+static void end_section(GemuStateWriter *w, uint32_t at) {
     if (w->failed)
         return;
     patch_u64(w, at, w->len - at - 8);
@@ -303,7 +344,7 @@ static bool pre_save_cb(GemuDevice *d, void *ud) {
 
 static bool save_device(GemuDevice *d, void *ud) {
     GemuStateWriter *w = ud;
-    size_t at = begin_section(w, 'D');
+    uint32_t at = begin_section(w, 'D');
     gemu_sw_str(w, d->path);
     gemu_sw_str(w, d->type ? d->type->name : "");
     gemu_sw_u64(w, d->core->nitems);
@@ -312,12 +353,15 @@ static bool save_device(GemuDevice *d, void *ud) {
         gemu_sw_u8(w, i->save ? 1 : 0);
         gemu_sw_u64(w, i->elem);
         gemu_sw_u64(w, i->count);
-        size_t len_at = w->len;
+        uint32_t len_at = w->len;
         gemu_sw_u64(w, 0);
         if (i->save)
             i->save(i->ud, w);
+        else if (i->blocks)
+            for (unsigned b = 0; b < i->nblocks; b++)
+                gemu_state_write(w, i->blocks[b], (size_t)(i->elem / i->nblocks));
         else
-            gemu_state_write(w, i->ptr, i->elem * i->count);
+            gemu_state_write(w, i->ptr, (size_t)(i->elem * i->count));
         patch_u64(w, len_at, w->len - len_at - 8);
     }
     end_section(w, at);
@@ -342,7 +386,7 @@ static void save_to(GemuMachine *m, GemuStateWriter *w) {
     gemu_sw_u64(w, STATE_VERSION);
     gemu_sw_str(w, m->name);
     gemu_device_walk(&m->root, save_device, w);
-    size_t at = begin_section(w, 'S');
+    uint32_t at = begin_section(w, 'S');
     gemu_sched_state_save(m, w);
     end_section(w, at);
     at = begin_section(w, 'L');
@@ -364,14 +408,14 @@ bool gemu_machine_save_state(GemuMachine *m, uint8_t **buf, size_t *len) {
         return false;
     }
     *buf = w.buf;
-    *len = w.len;
+    *len = (size_t)w.len;
     return true;
 }
 
 /* ── Loading ──────────────────────────────────────────────────────────────── */
 
 /* The next n bytes of r as a reader of their own (there are that many). */
-static void sub_reader(GemuStateReader *sub, GemuStateReader *r, size_t n) {
+static void sub_reader(GemuStateReader *sub, GemuStateReader *r, uint32_t n) {
     sub->p = r->p;
     sub->left = n;
     sub->why[0] = 0;
@@ -425,7 +469,7 @@ static bool load_device(GemuMachine *m, GemuStateReader *r, bool apply, unsigned
             return false;
         }
         GemuStateReader sub;
-        sub_reader(&sub, r, (size_t)bytes);
+        sub_reader(&sub, r, (uint32_t)bytes);
         if (!apply) {
             if (it->load_mark == epoch)
                 goto bad;
@@ -435,9 +479,9 @@ static bool load_device(GemuMachine *m, GemuStateReader *r, bool apply, unsigned
                 return false;
             }
             if (!it->save && (elem != it->elem || count != it->count || bytes != elem * count)) {
-                gemu_machine_set_error(m, "state: %s item %s: %lu x %lu bytes saved, %u x %u here",
+                gemu_machine_set_error(m, "state: %s item %s: %lu x %lu bytes saved, %lu x %lu here",
                                        where, name, (unsigned long)count, (unsigned long)elem,
-                                       it->count, it->elem);
+                                       (unsigned long)it->count, (unsigned long)it->elem);
                 return false;
             }
             if (it->save && it->check && !it->check(it->ud, &sub)) {
@@ -456,8 +500,11 @@ static bool load_device(GemuMachine *m, GemuStateReader *r, bool apply, unsigned
                                        "may be inconsistent: reset it)", where, name);
                 return false;
             }
+        } else if (it->blocks) {
+            for (unsigned b = 0; b < it->nblocks; b++)
+                gemu_state_read(&sub, it->blocks[b], (size_t)(it->elem / it->nblocks));
         } else {
-            memcpy(it->ptr, sub.p, (size_t)bytes);
+            huge_copy(it->ptr, sub.p, (size_t)bytes);
         }
     }
     if (r->left)
@@ -482,7 +529,8 @@ static bool count_cb(GemuDevice *d, void *ud) {
 }
 
 /* One pass over the state: check (apply false) or apply. */
-static bool load_pass(GemuMachine *m, const uint8_t *buf, size_t len, bool apply, unsigned epoch) {
+static bool load_pass(GemuMachine *m, const uint8_t __huge *buf, uint32_t len, bool apply,
+                      unsigned epoch) {
     GemuStateReader r;
     r.p = buf;
     r.left = len;
@@ -516,7 +564,7 @@ static bool load_pass(GemuMachine *m, const uint8_t *buf, size_t len, bool apply
         if (!gemu_sr_u64(&r, &n) || n > r.left)
             goto bad;
         GemuStateReader sec;
-        sub_reader(&sec, &r, (size_t)n);
+        sub_reader(&sec, &r, (uint32_t)n);
         bool ok;
         switch (tag) {
         case 'D': ok = load_device(m, &sec, apply, epoch); devices++; break;
@@ -546,7 +594,7 @@ bad:
     return false;
 }
 
-bool gemu_machine_load_state(GemuMachine *m, const uint8_t *buf, size_t len) {
+static bool load_huge(GemuMachine *m, const uint8_t __huge *buf, uint32_t len) {
     m->error[0] = 0;
     if (!can_snapshot(m, "load"))
         return false;
@@ -559,6 +607,10 @@ bool gemu_machine_load_state(GemuMachine *m, const uint8_t *buf, size_t len) {
     gemu_machine_pace_reset(m);            /* and real time starts over from the loaded time */
     gemu_device_walk(&m->root, post_load_cb, NULL);
     return true;
+}
+
+bool gemu_machine_load_state(GemuMachine *m, const uint8_t *buf, size_t len) {
+    return load_huge(m, buf, len);
 }
 
 /* Straight to the file: a machine with a lot of RAM isn't held twice. */
@@ -583,7 +635,7 @@ bool gemu_machine_save_file(GemuMachine *m, const char *path) {
     return ok;
 }
 
-/* Read whole, into one allocation of its size. */
+/* Read whole, into one allocation of its size (huge: GEMU16). */
 bool gemu_machine_load_file(GemuMachine *m, const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) {
@@ -593,26 +645,37 @@ bool gemu_machine_load_file(GemuMachine *m, const char *path) {
     long size = -1;
     if (!fseek(f, 0, SEEK_END))
         size = ftell(f);
-    if (size < 0 || size > (long)STATE_MAX || fseek(f, 0, SEEK_SET)) {
+    if (size < 0 || (unsigned long)size > FILE_MAX || fseek(f, 0, SEEK_SET)) {
         fclose(f);
         gemu_machine_set_error(m, "load: can't read %s", path);
         return false;
     }
-    size_t len = (size_t)size;
-    uint8_t *buf = malloc(len ? len : 1);
+    uint32_t len = (uint32_t)size;
+    /* (under 64 KB from the heap, whose blocks come back to it: not from
+     * DOS, which may have none left to give) */
+    bool small = len < 0xFFF0ul;
+    uint8_t __huge *buf = small ? (uint8_t __huge *)malloc(len ? (size_t)len : 1u)
+                                : (uint8_t __huge *)halloc((long)len, 1);
     if (!buf) {
         fclose(f);
         gemu_machine_set_error(m, "load: out of memory");
         return false;
     }
-    bool err = fread(buf, 1, len, f) != len;
+    bool err = false;
+    for (uint32_t at = 0; !err && at < len; ) {   /* 32 KB pieces, none crossing a segment */
+        uint32_t room = 0x10000ul - FP_OFF(buf + at);
+        size_t k = len - at < 0x8000ul ? (size_t)(len - at) : 0x8000u;
+        if (k > room) k = (size_t)room;
+        err = fread((uint8_t *)(buf + at), 1, k, f) != k;
+        at += k;
+    }
     fclose(f);
     if (err) {
-        free(buf);
+        if (small) free((void *)buf); else hfree(buf);
         gemu_machine_set_error(m, "load: can't read %s", path);
         return false;
     }
-    bool ok = gemu_machine_load_state(m, buf, len);
-    free(buf);
+    bool ok = load_huge(m, buf, len);
+    if (small) free((void *)buf); else hfree(buf);
     return ok;
 }
