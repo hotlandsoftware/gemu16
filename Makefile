@@ -18,7 +18,7 @@ WIN31   ?= $(HOME)/dosbox-x
 WINC := $(WATCOM)/h;$(WATCOM)/h/win
 INCS := -i=core/include -i=core/src -i=cpu/chip8 -i=cpu/rca -i=vga/rca -i=hardware/rca \
         -i=cpu/mos -i=hardware/mos -i=hardware/machine/mos -i=hardware/device -i=hardware \
-        -i=vga/mos -i=hardware/mos/a2600 -i=hardware/machine/mos/a2600
+        -i=vga/mos -i=hardware/mos/a2600 -i=hardware/machine/mos/a2600 -i=hardware/device/audio
 # -ml: far code and data; -2: any CPU Windows 3.1 runs on; -zWs: Windows
 # prologues, callbacks finding their data segment through SS
 CFLAGS := -zq -ml -2 -za99 -wx -we -wcd=303 -ox $(INCS)
@@ -40,9 +40,12 @@ A2600_SRCS := cpu/mos/mos6502_dis.c hardware/device/controller/m6532.c hardware/
               hardware/device/audio/tia_sound.c vga/mos/tia.c vga/mos/tia_state.c \
               hardware/machine/mos/a2600/a2600_bus.c hardware/machine/mos/a2600/a2600_cart.c \
               hardware/machine/mos/a2600/a2600_cart_state.c hardware/machine/mos/a2600/a2600_debug.c
+# The Atari 400/800: ANTIC/GTIA, POKEY, the PIA's state
+A400_SRCS := vga/mos/antic.c vga/mos/antic_state.c hardware/device/audio/pokey.c \
+             hardware/device/audio/pokey_state.c hardware/device/controller/pia6821_state.c
 
-SRCS := src/main.c src/chip8_setup.c src/rca_setup.c src/mos_setup.c $(RCA_SRCS) $(MOS_SRCS) $(OKI_SRCS) $(A2600_SRCS) \
-        hardware/machine/mos/machine_atari2600.c hardware/machine/mos/machine_apple1.c hardware/machine/mos/machine_mos.c hardware/machine/mos/machine_kim1.c \
+SRCS := src/main.c src/chip8_setup.c src/rca_setup.c src/mos_setup.c $(RCA_SRCS) $(MOS_SRCS) $(OKI_SRCS) $(A2600_SRCS) $(A400_SRCS) \
+        hardware/machine/mos/machine_atari400.c hardware/machine/mos/machine_atari2600.c hardware/machine/mos/machine_apple1.c hardware/machine/mos/machine_mos.c hardware/machine/mos/machine_kim1.c \
         hardware/machine/mos/machine_magicfly.c hardware/machine/mos/machine_5clown.c \
         core/src/audio_out_win16.c \
         core/src/state_pages.c \
@@ -52,7 +55,7 @@ SRCS := src/main.c src/chip8_setup.c src/rca_setup.c src/mos_setup.c $(RCA_SRCS)
         hardware/romdb.c core/src/sha256.c \
         cpu/chip8/chip8_cpu.c cpu/chip8/chip8_dev.c cpu/chip8/octo.c \
         hardware/machine/chip8/machine_chip8.c \
-        core/src/args.c core/src/beeper.c core/src/console_win16.c core/src/gemu_display.c \
+        core/src/args.c core/src/drive.c core/src/beeper.c core/src/console_win16.c core/src/gemu_display.c \
         core/src/gemu_display_menu.c core/src/gemu_display_win16.c \
         core/src/gemu_menubar_win16.c core/src/input_dialog_win16.c core/src/list_dialog_win16.c \
         core/src/memory.c core/src/menu.c core/src/monitor.c core/src/monitor_cmds.c \
@@ -80,19 +83,23 @@ MOS_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/mos_core.c $(MOS_SRCS) cor
 GEN_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/mosgen_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c \
                  core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 MF_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/magicfly_core.c $(MOS_SRCS) core/src/state_pages.c \
-                core/src/args.c core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
+                core/src/args.c core/src/drive.c core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 # (Windows programs: GEMU.EXE's objects, and the test)
 FC_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/fiveclown_core.c $(MOS_SRCS) \
                 hardware/device/audio/okim6295_state.c core/src/state_pages.c \
-                core/src/args.c core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
-KIM_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/kim1_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c core/src/sha256.c hardware/romdb.c \
+                core/src/args.c core/src/drive.c core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
+KIM_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/kim1_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 A26_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/atari2600_core.c $(MOS_SRCS) \
                  $(filter-out %/tia_sound.c,$(A2600_SRCS)) hardware/device/audio/tia_sound.c \
-                 core/src/state_pages.c core/src/args.c core/src/sha256.c hardware/romdb.c \
+                 core/src/state_pages.c core/src/args.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 
-.PHONY: all check check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 install clean
+A4_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/atari400_core.c $(MOS_SRCS) $(A400_SRCS) \
+                core/src/state_pages.c core/src/args.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
+                core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
+
+.PHONY: all check check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 check-atari400 install clean
 .DELETE_ON_ERROR:
 all: bin/GEMU.EXE
 
@@ -103,8 +110,14 @@ build/%.obj: %.c $(HDRS) Makefile
 # The monitor's tables and buffers: out of DGROUP (the stack and the near
 # heap's 64 KB), its strings into the code, its arrays into far segments.
 MON_OBJS := $(patsubst %,build/core/src/%.obj,monitor monitor_cmds monitor_dev monitor_input \
-                                              monitor_symbols monitor_win16 screendump)
+                                              monitor_symbols monitor_win16 screendump drive)
 $(MON_OBJS): WINFLAGS += -zc -zt=32
+# ... the help, the setups' tables and the menus' strings (into the code)
+CORE_ZC_OBJS := $(patsubst %,build/%.obj,core/src/args src/main src/chip8_setup src/rca_setup \
+                core/src/gemu_display core/src/gemu_display_menu core/src/gemu_display_win16 \
+                core/src/gemu_menubar_win16 core/src/input_dialog_win16 core/src/list_dialog_win16 \
+                core/src/menu core/src/util)
+$(CORE_ZC_OBJS): WINFLAGS += -zc
 # The same for the RCA machines' tables (the Pecom's keys, the ROM database)
 RCA_MACHINE_OBJS := $(patsubst %,build/hardware/machine/rca/machine_%.obj,studio2 pecom destroyer) \
                     build/hardware/romdb.obj
@@ -112,12 +125,13 @@ $(RCA_MACHINE_OBJS): WINFLAGS += -zc -zt=32
 # ... and the Apple I's (its font, its help)
 MOS_MACHINE_OBJS := build/hardware/machine/mos/machine_apple1.obj build/src/mos_setup.obj \
                     build/hardware/machine/mos/machine_atari2600.obj \
-                    $(A2600_SRCS:%.c=build/%.obj)
+                    build/hardware/machine/mos/machine_atari400.obj \
+                    $(A2600_SRCS:%.c=build/%.obj) $(A400_SRCS:%.c=build/%.obj)
 $(MOS_MACHINE_OBJS): WINFLAGS += -zc -zt=32
 build/tests/kim1_core.obj: WINFLAGS += -zc -zt=32
 # (its stand-ins, 28K, are far data)
 build/tests/atari2600_core.obj: WINFLAGS += -zt=32
-$(MON_TEST_SRCS:%.c=build/dos/%.obj) build/dos/tests/vip_core.obj build/dos/tests/chip8_core.obj build/dos/tests/rca_core.obj build/dos/tests/mos_core.obj build/dos/tests/mosgen_core.obj: DOSFLAGS += -zc -zt=32
+$(MON_TEST_SRCS:%.c=build/dos/%.obj) build/dos/core/src/drive.obj build/dos/tests/vip_core.obj build/dos/tests/chip8_core.obj build/dos/tests/rca_core.obj build/dos/tests/mos_core.obj build/dos/tests/mosgen_core.obj: DOSFLAGS += -zc -zt=32
 # (its stand-ins, 40K, are far data: not in the code's segment)
 build/tests/magicfly_core.obj: WINFLAGS += -zt=32
 # (and 5 Clown's, 72K)
@@ -208,11 +222,21 @@ build/A26TEST.EXE: $(A26_TEST_OBJS)
 	$(OWBIN)/wlink op q sys windows name $@ op stack=16384,heapsize=4096 \
 	    $(patsubst %,file %,$(A26_TEST_OBJS)) library mmsystem, commdlg
 
+# (its stand-ins, 18K, are far data)
+build/tests/atari400_core.obj: WINFLAGS += -zt=32
+build/tests/atari400_core.obj: hardware/machine/mos/machine_atari400.c tests/mon_stubs.inc \
+                                tests/atari400_script.inc tests/atari400_standin.inc \
+                                tests/atari400_golden.inc
+
+build/A4TEST.EXE: $(A4_TEST_OBJS)
+	$(OWBIN)/wlink op q sys windows name $@ op stack=16384,heapsize=4096 \
+	    $(patsubst %,file %,$(A4_TEST_OBJS)) library mmsystem, commdlg
+
 build/KIMTEST.EXE: $(KIM_TEST_OBJS)
 	$(OWBIN)/wlink op q sys windows name $@ op stack=16384,heapsize=4096 \
 	    $(patsubst %,file %,$(KIM_TEST_OBJS)) library mmsystem, commdlg
 
-check: check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 $(DEV_TESTS:%=check-%)
+check: check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 check-atari400 $(DEV_TESTS:%=check-%)
 check-chip8: build/dos/C8TEST.EXE
 	tests/run_dos.sh $(DOSBOX) build/dos/C8TEST.EXE
 check-vip: build/dos/VIPTEST.EXE
@@ -229,6 +253,8 @@ check-fiveclown: build/FCTEST.EXE
 	tests/run_win.sh $(DOSBOX) $(WIN31) build/FCTEST.EXE
 check-atari2600: build/A26TEST.EXE
 	tests/run_win.sh $(DOSBOX) $(WIN31) build/A26TEST.EXE
+check-atari400: build/A4TEST.EXE
+	tests/run_win.sh $(DOSBOX) $(WIN31) build/A4TEST.EXE
 check-kim1: build/KIMTEST.EXE
 	tests/run_win.sh $(DOSBOX) $(WIN31) build/KIMTEST.EXE
 

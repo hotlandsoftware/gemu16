@@ -7,7 +7,7 @@
 
 /* GEMU's hardware/mos/mos6502cfg.h: the mos family's configuration, as far
  * as the machines here use it (the generic machine, the Apple I, the KIM-1,
- * 5 Clown, Magic Fly and the Atari 2600). */
+ * 5 Clown, Magic Fly, the Atari 2600 and the Atari 400/800). */
 
 typedef enum {
     MOS_MACHINE_GENERIC,
@@ -16,6 +16,7 @@ typedef enum {
     MOS_MACHINE_5CLOWN,  /* IGS "Five Clown" arcade video poker (dual 6502) */
     MOS_MACHINE_MAGICFLY, /* misc/magicfly.cpp hardware: Magic Fly, 7 e Mezzo */
     MOS_MACHINE_ATARI2600, /* Atari 2600 VCS (6507 + TIA + 6532 RIOT) */
+    MOS_MACHINE_ATARI400, /* Atari 400 (6502 + ANTIC/GTIA/POKEY) */
 } MosMachineType;
 
 typedef enum {
@@ -83,7 +84,11 @@ typedef struct MosConfig {
     uint32_t        sound_hw_mask; /* MOS_SOUNDHW_* bits (5clown: AY8910/OKI6295) */
     MosCharGenType  char_gen;
     bool            char_gen_explicit;
-    const char     *cart_path;   /* cartridge file (the Atari 2600's) */
+    const char     *cart_path;   /* cartridge file (the Ataris') */
+    bool            atari810;    /* Atari 810 SIO floppy drive attached      */
+    bool            axlon1056;   /* 48K base + 1008K Axlon-compatible RAM    */
+    const char     *fda_path;    /* floppy image path (NULL = no disk)      */
+    bool            generic_keyboard; /* -device keyboard: host ASCII/QWERTY keyboard */
     bool            is_7mezzo;   /* MOS_MACHINE_MAGICFLY game variant: "7 e Mezzo" vs Magic Fly */
     A2600Controller a2600_ports[A2600_PORTS]; /* Atari 2600 left/right controller jacks */
     int             n_a2600_ports;

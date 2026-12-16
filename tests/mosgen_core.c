@@ -19,6 +19,7 @@ static int  k_term_read(void);
 
 /* ── The parts of GEMU it's built without ────────────────────────────────── */
 #include "mon_stubs.inc"
+#include "drive_stubs.inc"
 void gemu_exit(int code) { exit(code); }
 uint32_t gemu_host_ms(void) { return 0; }
 void     gemu_sleep_ms(unsigned ms) { (void)ms; }

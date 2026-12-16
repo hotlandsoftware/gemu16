@@ -2,6 +2,7 @@
 #include "gemu/console.h"
 #include "gemu/gemu.h"
 #include "gemu/gemu_display.h"
+#include "gemu/drive.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +34,15 @@ static void print_usage(const GemuArgsDef *def) {
     gemu_out("  %-16s   show-menubar=on|off (default on)\n", "  [,OPTION...]");
     gemu_out("  %-16s Window scale factor\n", "-scale N");
     gemu_out("  %-16s Draw every frame, even when running behind\n", "--no-frame-skips");
+    if (def->block_devices) {
+        gemu_out("  %-16s Block device, QEMU syntax (file=,if=,bus=,unit=,index=,\n"
+                 "  %-16s media=disk|cdrom,readonly=,snapshot=,format=raw,id=)\n", "-drive OPTS", "");
+        gemu_out("  %-16s IDE disks (= -drive file=FILE,index=0..3,media=disk)\n", "-hda..-hdd FILE");
+        gemu_out("  %-16s CD-ROM (= -drive file=FILE,index=2,media=cdrom)\n", "-cdrom FILE");
+        gemu_out("  %-16s Floppies (= -drive file=FILE,index=0..1,if=floppy)\n", "-fda/-fdb FILE");
+        gemu_out("  %-16s Discard all disk writes on exit (snapshot=on everywhere)\n", "-snapshot");
+        gemu_out("  %-16s Leave out the machine's default drives (QEMU syntax)\n", "-nodefaults");
+    }
     gemu_out("  %-16s Pause/halt instead of exiting on monitor shutdown\n", "-no-shutdown");
     gemu_out("  %-16s Start paused; \"cont\" runs, \"step N\" runs N instructions\n", "-S");
     gemu_out("  %-16s Name the VM: window title becomes \"GEMU (NAME)\"\n", "-name NAME");
@@ -163,9 +173,57 @@ bool gemu_args_parse(int argc, char **argv,
     static const char *const with_value[] = { "-M", "-cpu", "-vga", "-accel", "-display", "-scale", "-name",
                                           "-monitor" };
     *rem_argc = 0;
+    if (def->block_devices && def->block_own_images) gemu_drive_set_own_images();
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = NULL;
+
+        /* ── Block devices (QEMU's -drive and its legacy shorthands) ── */
+        if (def->block_devices) {
+            static const struct {
+                const char *opt; GemuDriveInterface iface; int index; GemuDriveMedia media;
+            } legacy[] = {
+                { "-hda",    GEMU_DRIVE_IF_IDE,    0, GEMU_DRIVE_MEDIA_DISK },
+                { "-hdb",    GEMU_DRIVE_IF_IDE,    1, GEMU_DRIVE_MEDIA_DISK },
+                { "-hdc",    GEMU_DRIVE_IF_IDE,    2, GEMU_DRIVE_MEDIA_DISK },
+                { "-hdd",    GEMU_DRIVE_IF_IDE,    3, GEMU_DRIVE_MEDIA_DISK },
+                { "-cdrom",  GEMU_DRIVE_IF_IDE,    2, GEMU_DRIVE_MEDIA_CDROM },
+                { "-fda",    GEMU_DRIVE_IF_FLOPPY, 0, GEMU_DRIVE_MEDIA_DISK },
+                { "-floppy", GEMU_DRIVE_IF_FLOPPY, 0, GEMU_DRIVE_MEDIA_DISK },
+                { "-fdb",    GEMU_DRIVE_IF_FLOPPY, 1, GEMU_DRIVE_MEDIA_DISK },
+            };
+            bool handled = false;
+            if (strcmp(a, "-snapshot") == 0) {
+                gemu_drive_snapshot_all();
+                continue;
+            }
+            if (strcmp(a, "-nodefaults") == 0) {
+                gemu_drive_set_nodefaults();
+                continue;
+            }
+            for (size_t k = 0; k < GEMU_ARRAY_LEN(legacy); k++) {
+                if (strcmp(a, legacy[k].opt) != 0) continue;
+                if (i + 1 >= argc) {
+                    gemu_err("%s: %s requires an argument\n", def->prog, a);
+                    return false;
+                }
+                if (!gemu_drive_add_legacy(legacy[k].iface, legacy[k].index,
+                                           legacy[k].media, argv[++i]))
+                    return false;
+                handled = true;
+                break;
+            }
+            if (handled) continue;
+            if (strcmp(a, "-drive") == 0) {
+                if (i + 1 >= argc) {
+                    gemu_err("%s: -drive requires an argument\n", def->prog);
+                    return false;
+                }
+                gemu_drive_set_default_if((GemuDriveInterface)def->block_default_if);
+                if (!gemu_drive_add(argv[++i])) return false;
+                continue;
+            }
+        }
 
         for (size_t k = 0; k < GEMU_ARRAY_LEN(with_value); k++)
             if (strcmp(a, with_value[k]) == 0) {

@@ -37,7 +37,7 @@ typedef struct GemuStateItem {
     void     *ptr;                    /* memory items */
     uint32_t  elem, count;            /* (block items: elem the blocks' total) */
     void *const *blocks;              /* block items (gemu_state_add_blocks): */
-    unsigned  nblocks;                /* elem / nblocks bytes each */
+    unsigned  nblocks;                /* elem * count / nblocks bytes each */
     void    (*save)(void *ud, GemuStateWriter *w);       /* custom items */
     bool    (*check)(void *ud, GemuStateReader *r);
     bool    (*load)(void *ud, GemuStateReader *r);

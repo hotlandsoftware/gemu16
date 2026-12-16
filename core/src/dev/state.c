@@ -169,8 +169,8 @@ bool gemu_state_add(GemuDevice *d, const char *name, void *ptr, size_t elem, siz
     return true;
 }
 
-bool gemu_state_add_blocks(GemuDevice *d, const char *name, void *const *blocks, size_t bytes,
-                           unsigned n) {
+static bool add_blocks(GemuDevice *d, const char *name, void *const *blocks, size_t bytes,
+                       unsigned n, bool array) {
     if (!d || !d->core)
         return false;
     bool bad = !blocks || !bytes || !n || n > 64;
@@ -187,9 +187,19 @@ bool gemu_state_add_blocks(GemuDevice *d, const char *name, void *const *blocks,
         return false;
     it->blocks = blocks;
     it->nblocks = n;
-    it->elem = (uint32_t)bytes * n;
-    it->count = 1;
+    it->elem = array ? (uint32_t)bytes : (uint32_t)bytes * n;
+    it->count = array ? n : 1;
     return true;
+}
+
+bool gemu_state_add_blocks(GemuDevice *d, const char *name, void *const *blocks, size_t bytes,
+                           unsigned n) {
+    return add_blocks(d, name, blocks, bytes, n, false);
+}
+
+bool gemu_state_add_block_array(GemuDevice *d, const char *name, void *const *blocks,
+                                size_t bytes, unsigned n) {
+    return add_blocks(d, name, blocks, bytes, n, true);
 }
 
 bool gemu_state_add_custom(GemuDevice *d, const char *name,
@@ -359,7 +369,7 @@ static bool save_device(GemuDevice *d, void *ud) {
             i->save(i->ud, w);
         else if (i->blocks)
             for (unsigned b = 0; b < i->nblocks; b++)
-                gemu_state_write(w, i->blocks[b], (size_t)(i->elem / i->nblocks));
+                gemu_state_write(w, i->blocks[b], (size_t)(i->elem * i->count / i->nblocks));
         else
             gemu_state_write(w, i->ptr, (size_t)(i->elem * i->count));
         patch_u64(w, len_at, w->len - len_at - 8);
@@ -502,7 +512,7 @@ static bool load_device(GemuMachine *m, GemuStateReader *r, bool apply, unsigned
             }
         } else if (it->blocks) {
             for (unsigned b = 0; b < it->nblocks; b++)
-                gemu_state_read(&sub, it->blocks[b], (size_t)(it->elem / it->nblocks));
+                gemu_state_read(&sub, it->blocks[b], (size_t)(it->elem * it->count / it->nblocks));
         } else {
             huge_copy(it->ptr, sub.p, (size_t)bytes);
         }

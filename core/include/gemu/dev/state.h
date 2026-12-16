@@ -53,6 +53,10 @@ bool gemu_state_add_named(GemuDevice *d, const char *prefix, const char *name, v
  * (GEMU's one array of n * bytes: a frame buffer over 64 KB, say). */
 bool gemu_state_add_blocks(GemuDevice *d, const char *name, void *const *blocks, size_t bytes,
                            unsigned n);
+/* GEMU16: n blocks of bytes each saved as GEMU's array of n elements of
+ * bytes (gemu_state_add(d, name, ptr, bytes, n): banks of RAM, say). */
+bool gemu_state_add_block_array(GemuDevice *d, const char *name, void *const *blocks,
+                                size_t bytes, unsigned n);
 
 /* An array of count structs, stride bytes apart from base, saved as the
  * listed fields of each, packed (no padding, no pointers).  The field sizes
