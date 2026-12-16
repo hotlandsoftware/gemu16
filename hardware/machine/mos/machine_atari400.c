@@ -268,6 +268,21 @@ static void a400_write(uint16_t addr, uint8_t val, void *ud) {
     gemu_space_cache_write8(a400_cache((Atari400State *)ud), addr, val);
 }
 
+/* The CPU's own reads and writes: the monitor's watchpoints see these, not
+ * ANTIC's DMA or the SIO handler's (a400_read()/a400_write()).  A hit
+ * pauses the monitor; the run stops after the instruction. */
+static uint8_t a400_cpu_read(uint16_t addr, void *ud) {
+    Atari400State *s = ud;
+    gemu_monitor_check_read(s->monitor, addr);
+    return a400_read(addr, ud);
+}
+
+static void a400_cpu_write(uint16_t addr, uint8_t val, void *ud) {
+    Atari400State *s = ud;
+    gemu_monitor_check_write(s->monitor, addr);
+    a400_write(addr, val, ud);
+}
+
 /* ── Reset / screendump / monitor commands ──────────────────────────────── */
 
 static void a400_reset(Atari400State *s) {
@@ -470,14 +485,14 @@ static GemuSpaceCache *a400_cache(Atari400State *s) { return &s->core->cache; }
  * pages a400_read() serves from plain memory (RAM, the OS ROM, the
  * cartridge), which a read does nothing else to.  Axlon's banks 1-63 and
  * the low bank selects' page (writes) go through the bus.  None while
- * watchpoints are set or mem_read isn't a400_read().  Worked out again
+ * watchpoints are set or mem_read isn't a400_cpu_read().  Worked out again
  * whenever the windows move (a400_maps_sync()) and at the start of a run
  * (a400_exec_run()) and of the monitor's steps. */
 static void a400_fast_refresh(Atari400State *s) {
     A400Core *c = s->core;
     memset(s->cpu.direct, 0, sizeof s->cpu.direct);
     s->antic.direct = NULL;
-    if (!c || !c->bus || s->cpu.mem_read != a400_read ||
+    if (!c || !c->bus || s->cpu.mem_read != a400_cpu_read ||
         gemu_monitor_has_mem_breakpoints(s->monitor))
         return;
     unsigned p;
@@ -1205,7 +1220,10 @@ static uint32_t a400_exec_run(void *ud, uint32_t budget) {
     /* asked once a run: the monitor's commands come between runs */
     const bool exec_bp = gemu_monitor_has_exec_breakpoints(s->monitor);
     const uint32_t want = gemu_executor_budget(c->exec);
-    if (exec_bp || gemu_monitor_is_paused(s->monitor)) {
+    /* (GEMU16: a whole line at a time only with nothing to stop it; a
+     * watchpoint's hit pauses the monitor, seen after the instruction) */
+    if (exec_bp || gemu_monitor_has_mem_breakpoints(s->monitor) ||
+        gemu_monitor_is_paused(s->monitor)) {
         while (a400_cycles(s) - start < want) {
             a400_line_begin(s);
             if (exec_bp && gemu_monitor_check_exec(s->monitor, s->cpu.PC)) { c->stopped = true; break; }
@@ -1343,8 +1361,8 @@ Atari400State *atari400_create(const MosConfig *cfg) {
     pia6821_init(&s->pia);
 
     mos6502_init(&s->cpu);
-    s->cpu.mem_read  = a400_read;
-    s->cpu.mem_write = a400_write;
+    s->cpu.mem_read  = a400_cpu_read;
+    s->cpu.mem_write = a400_cpu_write;
     s->cpu.mem_ud    = s;
     s->cpu.mem       = s->mem;
     mos_cpu_apply(&s->cpu, cfg->cpu);
