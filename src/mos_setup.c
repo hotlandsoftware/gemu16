@@ -6,6 +6,7 @@
 #include "machine_5clown.h"
 #include "atari2600.h"
 #include "atari400.h"
+#include "nes.h"
 #include "romdb.h"
 #include "terminal/vt100.h"
 #include "gemu/gemu.h"
@@ -23,6 +24,7 @@ typedef struct {
     const char *name;
     const char *canonical;
     const char *cpu;
+    const char *vga;
     const char *soundhw;
     const char *chargen;
     const char *tv;
@@ -31,18 +33,24 @@ typedef struct {
 } MachineDef;
 
 static const MachineDef machine_defs[] = {
-    { "5clown", "5clown", "6502", "ay8910,msm6295", NULL, NULL, NULL, NULL },
-    { "7mezzo", "magicfly", "6502", "pcspk", NULL, NULL, NULL, NULL },
-    { "apple1", "apple1", "6502", NULL, "auto", NULL, "8K", "a1ci" },
-    { "atari2600", "atari2600", "6507", "tia", NULL, "ntsc", NULL, "cx40" },
-    { "atari2600pal", "atari2600", "6507", "tia", NULL, "pal", NULL, "cx40" },
-    { "atari2600secam", "atari2600", "6507", "tia", NULL, "secam", NULL, "cx40" },
-    { "atari400", "atari400", "6502", NULL, NULL, "ntsc", "16K", "keyboard,atari810" },
-    { "atari400a", "atari400", "6502", NULL, NULL, "ntsc", "16K", "keyboard,atari810" },
-    { "atari800", "atari400", "6502", NULL, NULL, "ntsc", "48K", "keyboard,atari810" },
-    { "kim1", "kim1", "6502", NULL, NULL, NULL, NULL, NULL },
-    { "magicfly", "magicfly", "6502", "pcspk", NULL, NULL, NULL, NULL },
-    { "mos", "mos", "6502", NULL, NULL, NULL, "64K", NULL },
+    { "5clown", "5clown", "6502", NULL, "ay8910,msm6295", NULL, NULL, NULL, NULL },
+    { "7mezzo", "magicfly", "6502", NULL, "pcspk", NULL, NULL, NULL, NULL },
+    { "apple1", "apple1", "6502", NULL, NULL, "auto", NULL, "8K", "a1ci" },
+    { "atari2600", "atari2600", "6507", NULL, "tia", NULL, "ntsc", NULL, "cx40" },
+    { "atari2600pal", "atari2600", "6507", NULL, "tia", NULL, "pal", NULL, "cx40" },
+    { "atari2600secam", "atari2600", "6507", NULL, "tia", NULL, "secam", NULL, "cx40" },
+    { "atari400", "atari400", "6502", NULL, NULL, NULL, "ntsc", "16K", "keyboard,atari810" },
+    { "atari400a", "atari400", "6502", NULL, NULL, NULL, "ntsc", "16K", "keyboard,atari810" },
+    { "atari800", "atari400", "6502", NULL, NULL, NULL, "ntsc", "48K", "keyboard,atari810" },
+    { "dendy", "nes", "2a03", "rp2c02", "2a03", NULL, "dendy", NULL, "nes-controller" },
+    { "famicom", "nes", "2a03", "rp2c02", "2a03", NULL, "ntsc", NULL, "nes-controller" },
+    { "kim1", "kim1", "6502", NULL, NULL, NULL, NULL, NULL, NULL },
+    { "magicfly", "magicfly", "6502", NULL, "pcspk", NULL, NULL, NULL, NULL },
+    { "mos", "mos", "6502", NULL, NULL, NULL, NULL, "64K", NULL },
+    { "nes", "nes", "2a03", "rp2c02", "2a03", NULL, "ntsc", NULL, "nes-controller" },
+    { "nespal", "nes", "2a07", "rp2c02", "2a03", NULL, "pal", NULL, "nes-controller" },
+    { "vsskatekids", "nes", "2a03", "rp2c04-0004", "2a03", NULL, "vs", NULL, "nes-controller" },
+    { "vssmb", "nes", "2a03", "rp2c04-0004", "2a03", NULL, "vs", NULL, "nes-controller" },
 };
 
 /* ── Device registry ─────────────────────────────────────────────────────── */
@@ -57,9 +65,15 @@ static const GemuDevDesc machines[] = {
     { "atari400", "Atari 400 (1979) (OS rev B) [imperfect]" },
     { "atari400a", "Atari 400 (1979) (OS rev A) (alias for atari400) [imperfect]" },
     { "atari800", "Atari 800 (1979) (alias for atari400) [imperfect]" },
+    { "dendy", "Dendy NES Famiclone (1992) [working]" },
+    { "famicom", "Nintendo Family Computer (1983) [working]" },
     { "kim1", "KIM-1 single-board computer (1976) [working]" },
     { "magicfly", "Magic Fly [working]" },
     { "mos", "Generic MOS 6502 machine (flat 64 KB) [preliminary]" },
+    { "nes", "Nintendo Entertainment System (1985) (NTSC) [working]" },
+    { "nespal", "Nintendo Entertainment System (1986) (PAL) [working]" },
+    { "vsskatekids", "VS. Skate Kid Bros. (1988) (arcade hack) [working]" },
+    { "vssmb", "VS. Super Mario Bros. (1986) (arcade) [working]" },
 };
 static const GemuDevDesc cpus[] = {
     {"6501", "MOS Technology 6501"},
@@ -67,6 +81,10 @@ static const GemuDevDesc cpus[] = {
     {"6507", "MOS Technology 6507 (6502 with 13 address pins, no IRQ/NMI)"},
     {"2a03", "Ricoh 2A03 (6502-like, no decimal mode)"},
     {"2a07", "Ricoh 2A07 (PAL NES CPU/APU, no decimal mode)"},
+};
+static const GemuDevDesc vgas[] = {
+    { "rp2c02", "Ricoh RP2C02 (NES/Famicom PPU, 256x240 px, 64-colour palette) [working]" },
+    { "rp2c04-0004", "Ricoh RP2C04-0004 (VS. System RGB PPU, no odd-frame dot skip) [working]" },
 };
 static const GemuDevDesc chargens[] = {
     { "auto", "Use ROM character generator when present, otherwise fallback [working]" },
@@ -80,14 +98,23 @@ static const GemuDevDesc devices[] = {
     { "cx10", "Atari CX10 joystick (1977; same wiring as the CX40) [working] [atari2600, atari2600pal, atari2600secam]" },
     { "cx30", "Atari CX30 paddle controllers (pair; mouse or left/right keys) [working] [atari2600, atari2600pal, atari2600secam]" },
     { "cx40", "Atari CX40 joystick (default) [working] [atari2600, atari2600pal, atari2600secam]" },
+    { "famicom-keyboard", "72-key Famicom Computer Keyboard [working] [famicom]" },
+    { "famicom-mic", "Famicom Microphone Controller [working] [nes, famicom]" },
+    { "fds", "Famicom Disk System [working] [nes, famicom]" },
     { "keyboard", "Generic QWERTY keyboard [working] [atari400, atari400a, atari800, vip]" },
     { "keypad", "Hex keypad [working] [kim1, vip]" },
     { "kim-keypad", "KIM-1 hex keypad (23 keys) [working] [kim1]" },
-    { "none", "Disable default input devices [working] [5clown, 7mezzo, apple1, atari2600, atari2600pal, atari2600secam, atari400, atari400a, atari800, kim1, magicfly, mos]" },
-    { "vt100", "DEC VT100 serial terminal (second window) [working] [mos, kim1]" },
+    { "nes-controller", "NES/Famicom Standard Controller [working] [nes, famicom]" },
+    { "none", "Disable default input devices [working] [5clown, 7mezzo, apple1, atari2600, atari2600pal, atari2600secam, atari400, atari400a, atari800, dendy, famicom, kim1, magicfly, mos, nes, nespal, vsskatekids, vssmb]" },
+    { "rob", "R.O.B. (Robotic Operating Buddy) (second window) [working] [nes, famicom]" },
+    { "rob-famicom", "Family Computer Robot (R.O.B.) (second window) [working] [nes, famicom]" },
+    { "snes-controller", "Super NES/Famicom Controller [working] [nes, famicom]" },
+    { "vt100", "DEC VT100 serial terminal (second window) [working] [mos, nes, kim1]" },
     { "wozmon", "Wozniak 'Woz' Monitor [imperfect] [kim1]" },
+    { "zapper", "NES Zapper (light gun) [working] [nes, famicom]" },
 };
 static const GemuDevDesc soundhws[] = {
+    { "2a03", "Ricoh 2A03 APU (default) [working] [dendy, famicom, nes, nespal, vsskatekids, vssmb]" },
     { "ay8910", "General Instrument AY-3-8910 PSG (stub, no synthesis yet) [skeleton] [5clown]" },
     { "msm6295", "OKI MSM6295 ADPCM [working] [5clown]" },
     { "none", "Disable sound output [working] [all]" },
@@ -100,9 +127,10 @@ static const GemuArgsDef def = {
     .prog         = "gemu",
     .machines     = machines, .n_machines = COUNT(machines),
     .cpus         = cpus,     .n_cpus     = COUNT(cpus),
+    .vgas         = vgas,     .n_vgas     = COUNT(vgas),
     .display_mask = GEMU_DISP_F(GEMU_DISPLAY_WIN16),
-    /* -drive/-fda/-floppy: the Atari 810 loads its own .atr images from
-     * the drive's file. */
+    /* -drive/-fda/-floppy: the NES's Famicom Disk System and the Atari
+     * 810 load their own .fds/.atr images from the drive's file. */
     .block_devices    = true,
     .block_default_if = GEMU_DRIVE_IF_FLOPPY,
     .block_own_images = true,
@@ -111,19 +139,24 @@ static const GemuArgsDef def = {
         "  -m SIZE            Amount of memory i.e. 4K, 32K, 64K, 1M, etc.\n"
         "                     Bare number (64) is treated as kilobytes. Default: 64K.\n"
         "  -rom ADDR:FILE     Load a ROM image at CPU address ADDR\n"
-        "  -rom FILE          Load a ROM image\n"
+        "  -rom FILE          Load a ROM image (or optional FDS BIOS with -device fds)\n"
         "  -rom DIR           Directory containing ROM files (identified by SHA256)\n"
         "  -start ADDR        Override reset vector and start execution at ADDR\n"
-        "  -cartridge FILE    Insert a cartridge (Atari 2600: a .bin/.a26 ROM image;\n"
-        "                     Atari 400/800: a raw 4/8/16K image or a .car)\n"
+        "  -cartridge FILE    Insert a cartridge (NES: a .nes file; Atari 2600: a\n"
+        "                     .bin/.a26 ROM image; Atari 400/800: a raw 4/8/16K\n"
+        "                     image or a .car)\n"
         "  -symbols FILE      Load assembler labels for the monitor (DASM -s, VICE)\n"
         "  -fda FILE          Insert a floppy disk image (-floppy is an alias;\n"
-        "                     also -drive file=FILE[,if=floppy]): Atari 400/800\n"
-        "                     -device atari810\n"
+        "                     also -drive file=FILE[,if=floppy]): NES -device fds,\n"
+        "                     Atari 400/800 -device atari810\n"
         "  -tape [ADDR:]FILE  Insert a cassette tape\n"
         "  -cg NAME           Character generator\n"
-        "  -soundhw CHIP      Insert a sound card (ay8910, msm6295: 5clown; pcspk:\n"
-        "                     magicfly, 7mezzo; tia: Atari 2600; none)\n"
+        "  -vga NAME          Graphics card\n"
+        "  -soundhw CHIP      Insert a sound card (2a03: NES, the default; ay8910,\n"
+        "                     msm6295: 5clown; pcspk: magicfly, 7mezzo; tia: Atari\n"
+        "                     2600; none)\n"
+        "  -M nes,-FEATURE    Disable NES feature: sweep_registers, dmc_channel,\n"
+        "                     frame_irq, odd_frame_skip\n"
         "  -device NAME       Attach a device (use -device ? to list)\n"
         "ADDR is decimal, or hexadecimal after 0x.  One letter before a colon is\n"
         "a drive: C:\\APPLE1\\BASIC.BIN, 0xE000:C:\\APPLE1\\BASIC.BIN.\n"
@@ -135,6 +168,8 @@ static const GemuArgsDef def = {
         "  GEMU -M atari800 -rom C:\\ROMS\\A400 -fda DISK.ATR\n"
         "  GEMU -M kim1 -rom C:\\ROMS\\KIM1\n"
         "  GEMU -M magicfly -rom C:\\ROMS\\MAGICFLY\n"
+        "  GEMU -M nes -cartridge GAME.NES\n"
+        "  GEMU -M nes -device fds -fda GAME.FDS -device nes-controller\n"
         "  GEMU -M mos -rom 0xF000:TEST.ROM\n",
 };
 
@@ -186,6 +221,10 @@ static bool parse_soundhw(const char *hw, MosSoundType *out, uint32_t *mask) {
         *mask = 0;
         return true;
     }
+    if (strcmp(hw, "2a03") == 0) {
+        *out = MOS_SOUND_2A03;
+        return true;
+    }
     if (strcmp(hw, "pcspk") == 0) {
         *out = MOS_SOUND_PCSPK;
         return true;
@@ -211,23 +250,18 @@ static bool parse_soundhw(const char *hw, MosSoundType *out, uint32_t *mask) {
     return true;
 }
 
-/* ... and the NES's, which go in its controller ports: GEMU takes them on
- * any machine (only the NES looks at them) */
-static const char *const nes_devices[] = {
-    "nes-controller", "zapper", "rob", "rob-famicom", "famicom-mic", "mouse", "subor-mouse",
-    "snes-controller", "famicom-keyboard", "fds",
-};
-
 static bool attach_device(MosConfig *cfg, bool *want_vt100, const char *name) {
     if (strcmp(name, "none") == 0) {
         cfg->devices_none = true;
         cfg->generic_keyboard = false;
         cfg->kim_keyboard = false;
+        cfg->fds_enabled = false;
         cfg->atari810 = false;
         cfg->axlon1056 = false;
         *want_vt100 = false;
         cfg->want_wozmon = false;
         cfg->a1ci = false;
+        cfg->n_ports = 0;
         cfg->n_a2600_ports = 0;
         cfg->a2600_ports[0] = cfg->a2600_ports[1] = A2600_CTRL_NONE;
         return true;
@@ -248,6 +282,11 @@ static bool attach_device(MosConfig *cfg, bool *want_vt100, const char *name) {
         }
         cfg->devices_none = false;
         cfg->a2600_ports[cfg->n_a2600_ports++] = a2600_devs[d].type;
+        return true;
+    }
+    if (strcmp(name, "fds") == 0) {
+        cfg->devices_none = false;
+        cfg->fds_enabled = true;
         return true;
     }
     /* The Atari 400/800's */
@@ -283,17 +322,45 @@ static bool attach_device(MosConfig *cfg, bool *want_vt100, const char *name) {
         cfg->kim_keyboard = true;
         return true;
     }
+    /* (GEMU16: not yet the NES's CRT picture) */
     if (strcmp(name, "crt") == 0 || strcmp(name, "cheap-crt") == 0) {
         gemu_err("gemu: -device %s is not supported on this machine\n", name);
         return false;
     }
-    for (int i = 0; i < COUNT(nes_devices); i++)
-        if (strcmp(name, nes_devices[i]) == 0) {
-            cfg->devices_none = false;
-            return true;
-        }
-    gemu_err("gemu: unknown device '%s' (try -device ?)\n", name);
-    return false;
+
+    /* The NES's, in its controller ports: taken on any machine, as GEMU
+     * does (only the NES looks at them) */
+    static const struct { const char *name; NesDeviceType type; } nes_devs[] = {
+        {"nes-controller",   NES_DEVICE_CONTROLLER},
+        {"zapper",           NES_DEVICE_ZAPPER},
+        {"rob",              NES_DEVICE_ROB},
+        {"rob-famicom",      NES_DEVICE_ROB_FAMICOM},
+        {"famicom-mic",      NES_DEVICE_FC2_MIC},
+        {"mouse",            NES_DEVICE_MOUSE},
+        {"subor-mouse",      NES_DEVICE_MOUSE},
+        {"snes-controller",  NES_DEVICE_SNES_CONTROLLER},
+    };
+    /* The Famicom keyboard plugs into the expansion port: the controllers
+     * stay as they are */
+    if (strcmp(name, "famicom-keyboard") == 0) {
+        cfg->devices_none = false;
+        cfg->famicom_keyboard = true;
+        return true;
+    }
+    NesDeviceType type = NES_DEVICE_NONE;
+    for (int d = 0; d < COUNT(nes_devs); d++)
+        if (strcmp(name, nes_devs[d].name) == 0) { type = nes_devs[d].type; break; }
+    if (type == NES_DEVICE_NONE) {
+        gemu_err("gemu: unknown device '%s' (try -device ?)\n", name);
+        return false;
+    }
+    if (cfg->n_ports >= NES_PORTS) {
+        gemu_err("gemu: all %d controller ports are already occupied\n", NES_PORTS);
+        return false;
+    }
+    cfg->devices_none = false;
+    cfg->ports[cfg->n_ports++] = type;
+    return true;
 }
 
 /* A machine's default devices: a list, "keyboard,atari810" */
@@ -420,19 +487,26 @@ int mos_setup(int argc, char *argv[]) {
             const char *canon = md->canonical;
             romdb_machine = md->name;
             if      (strcmp(canon, "apple1") == 0)   cfg.machine = MOS_MACHINE_APPLE1;
+            else if (strcmp(canon, "nes") == 0)      cfg.machine = MOS_MACHINE_NES;
             else if (strcmp(canon, "mos") == 0)      cfg.machine = MOS_MACHINE_GENERIC;
             else if (strcmp(canon, "kim1") == 0)     cfg.machine = MOS_MACHINE_KIM1;
             else if (strcmp(canon, "5clown") == 0)   cfg.machine = MOS_MACHINE_5CLOWN;
             else if (strcmp(canon, "magicfly") == 0) cfg.machine = MOS_MACHINE_MAGICFLY;
             else if (strcmp(canon, "atari2600") == 0) cfg.machine = MOS_MACHINE_ATARI2600;
             else if (strcmp(canon, "atari400") == 0) cfg.machine = MOS_MACHINE_ATARI400;
-            cfg.is_pal   = md->tv && strcmp(md->tv, "pal") == 0;
+            cfg.is_dendy = md->tv && strcmp(md->tv, "dendy") == 0;
+            cfg.is_arcade = md->tv && strcmp(md->tv, "vs") == 0;
+            cfg.is_pal   = cfg.is_dendy || (md->tv && strcmp(md->tv, "pal") == 0);
             cfg.is_secam = md->tv && strcmp(md->tv, "secam") == 0;
             cfg.is_7mezzo = strcmp(md->name, "7mezzo") == 0;
             cfg.machine_name = md->name;
             if (!args.cpu && md->cpu && !parse_cpu(md->cpu, &cfg.cpu)) {
                 gemu_err("gemu: machine '%s' has unknown default cpu '%s'\n", md->name, md->cpu);
                 return 1;
+            }
+            if (!args.vga && md->vga) {
+                if      (strcmp(md->vga, "rp2c02")      == 0) cfg.vga = MOS_VGA_RP2C02;
+                else if (strcmp(md->vga, "rp2c04-0004") == 0) cfg.vga = MOS_VGA_RP2C04_0004;
             }
             if (md->soundhw && !parse_soundhw(md->soundhw, &cfg.sound, &cfg.sound_hw_mask)) {
                 gemu_err("gemu: machine '%s' has unknown default soundhw '%s'\n",
@@ -450,12 +524,18 @@ int mos_setup(int argc, char *argv[]) {
                 cfg.mem_size = sz;
             }
             /* A -device for a controller port replaces the default
-             * controller: the 2600's joystick. */
+             * controller(s): the 2600's joystick, the NES pad. */
             static const char *const a2600_ctrls[] = { "cx40", "cx10", "cx30", NULL };
+            static const char *const nes_ctrls[] = {
+                "nes-controller", "zapper", "rob", "rob-famicom",
+                "famicom-mic", "mouse", "subor-mouse", "snes-controller", NULL };
+            const char *const *ctrls =
+                cfg.machine == MOS_MACHINE_ATARI2600 ? a2600_ctrls :
+                cfg.machine == MOS_MACHINE_NES ? nes_ctrls : NULL;
             bool user_ctrl = false;
-            for (int r = 0; cfg.machine == MOS_MACHINE_ATARI2600 && r + 1 < nrem; r++)
-                for (int c = 0; strcmp(rem[r], "-device") == 0 && a2600_ctrls[c]; c++)
-                    if (strcmp(rem[r + 1], a2600_ctrls[c]) == 0) user_ctrl = true;
+            for (int r = 0; ctrls && r + 1 < nrem; r++)
+                for (int c = 0; strcmp(rem[r], "-device") == 0 && ctrls[c]; c++)
+                    if (strcmp(rem[r + 1], ctrls[c]) == 0) user_ctrl = true;
             if (!user_ctrl && !attach_default_devices(&cfg, &want_vt100, md->devices))
                 return 1;
             break;
@@ -465,6 +545,11 @@ int mos_setup(int argc, char *argv[]) {
     if (args.cpu && !parse_cpu(args.cpu, &cfg.cpu)) {
         gemu_err("gemu: unknown -cpu '%s' (use -cpu ? to list)\n", args.cpu);
         return 1;
+    }
+
+    if (args.vga) {
+        if      (strcmp(args.vga, "rp2c02")      == 0) cfg.vga = MOS_VGA_RP2C02;
+        else if (strcmp(args.vga, "rp2c04-0004") == 0) cfg.vga = MOS_VGA_RP2C04_0004;
     }
 
     for (int i = 0; i < nrem; i++) {
@@ -541,6 +626,19 @@ int mos_setup(int argc, char *argv[]) {
     cfg.display_scale = args.display_scale;
     cfg.no_shutdown   = args.no_shutdown;
 
+    if (cfg.machine == MOS_MACHINE_NES) {
+        if (!cfg.devices_none && cfg.n_ports == 0) {
+            cfg.ports[cfg.n_ports++] = NES_DEVICE_CONTROLLER;
+        } else if (!cfg.devices_none && cfg.n_ports == 1 &&
+                   (cfg.ports[0] == NES_DEVICE_ZAPPER || cfg.ports[0] == NES_DEVICE_ROB ||
+                    cfg.ports[0] == NES_DEVICE_ROB_FAMICOM)) {
+            /* Zapper and R.O.B. go in port 2, with a controller to play */
+            cfg.ports[1] = cfg.ports[0];
+            cfg.ports[0] = NES_DEVICE_CONTROLLER;
+            cfg.n_ports  = 2;
+        }
+    }
+
     /* The floppy drive from -fda / -drive (gemu/drive.h): an empty one
      * (-drive if=floppy) starts without a disk, as without -fda. */
     GemuDrive *floppy0 = gemu_drive_get(GEMU_DRIVE_IF_FLOPPY, 0, 0);
@@ -548,13 +646,28 @@ int mos_setup(int argc, char *argv[]) {
         cfg.fda_path = gemu_drive_filename(floppy0);
     if (!gemu_drive_check_unclaimed(args.machine ? args.machine : "nes"))
         return 1;
-    if (floppy0 && cfg.machine != MOS_MACHINE_ATARI400) {
+    if (floppy0 && cfg.machine != MOS_MACHINE_NES && cfg.machine != MOS_MACHINE_ATARI400) {
         gemu_err("gemu: -fda: machine type '%s' has no floppy drive\n",
                  args.machine ? args.machine : "?");
         return 1;
     }
 
-    if (cfg.machine == MOS_MACHINE_ATARI2600) {
+    if (cfg.machine == MOS_MACHINE_NES) {
+        if (!cfg.cart_path && !cfg.fds_enabled) {
+            bool have_chips = cfg.is_arcade && cfg.n_roms > 0;
+            if (!have_chips) {
+                if (cfg.is_arcade)
+                    gemu_err("gemu: arcade machine requires a ROM set: -rom /path/to/roms/\n");
+                else
+                    gemu_err("gemu: NES requires -cartridge FILE.nes or -device fds\n");
+                return 1;
+            }
+        }
+        if (floppy0 && !cfg.fds_enabled) {
+            gemu_err("gemu: -fda requires -device fds\n");
+            return 1;
+        }
+    } else if (cfg.machine == MOS_MACHINE_ATARI2600) {
         if (!cfg.cart_path) {
             gemu_err("gemu: atari2600 requires -cartridge FILE (a .bin/.a26 ROM image)\n");
             return 1;
@@ -630,6 +743,11 @@ int mos_setup(int argc, char *argv[]) {
         if (!s) { vt100_destroy(vt100); return 1; }
         atari2600_run(s, &cfg);
         atari2600_destroy(s);
+    } else if (cfg.machine == MOS_MACHINE_NES) {
+        NesState *s = nes_create(&cfg);
+        if (!s) { vt100_destroy(vt100); return 1; }
+        nes_run(s, &cfg);
+        nes_destroy(s);
     } else if (cfg.machine == MOS_MACHINE_ATARI400) {
         Atari400State *s = atari400_create(&cfg);
         if (!s) { vt100_destroy(vt100); return 1; }

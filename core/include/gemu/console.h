@@ -40,6 +40,10 @@ int  gemu_terminal_read(void);          /* the next byte typed, -1: none yet */
  * been closed or interrupted. */
 bool gemu_terminal_poll(void);
 
+/* A question to answer Yes or No, in a box of its own (GEMU's SDL message
+ * box): true for Yes. */
+bool gemu_ask_yes_no(const char *title, const char *text);
+
 /* Shows what's been printed, and waits for the user to close it. */
 void gemu_console_show(void);
 /* gemu_console_show(), then exit(). */

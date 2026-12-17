@@ -39,13 +39,17 @@ static const MachineEntry MACHINES[] = {
     { "atari800", mos_setup, "Atari 800 (1979) (alias for atari400) [imperfect]" },
     { "chip8", chip8_setup, "Generic CHIP-8 interpreter [working]" },
     { "cm1200", rca_setup, "Conic M-1200 (1978) (alias for studio2)" },
+    { "dendy", mos_setup, "Dendy NES Famiclone (1992) (alias for nes) [working]" },
     { "destroyer", rca_setup, "Cidelsa Destroyer (1981)" },
+    { "famicom", mos_setup, "Nintendo Family Computer (1983) (alias for nes) [working]" },
     { "kim1", mos_setup, "KIM-1 single-board computer (1976) [working]" },
     { "magicfly", mos_setup, "Magic Fly [working]" },
     { "mos", mos_setup, "Generic MOS 6502 machine (flat 64 KB) [preliminary]" },
     { "mpt02", rca_setup, "Victory MPT-02 (1978) (alias for studio2)" },
     { "mpt02j", rca_setup, "Hanimex MPT-02 (1978) (alias for studio2)" },
     { "mtc9016", rca_setup, "Mustang 9016 (1978) (alias for studio2)" },
+    { "nes", mos_setup, "Nintendo Entertainment System (1985) (NTSC) [working]" },
+    { "nespal", mos_setup, "Nintendo Entertainment System (1986) (PAL) (alias for nes) [working]" },
     { "pecom32", rca_setup, "Pecom 32 (1985)" },
     { "pecom64", rca_setup, "Pecom 64 (1985) (alias for pecom32)" },
     { "rca", rca_setup, "Generic RCA COSMAC machine (flat 64 KB) [preliminary]" },
@@ -53,6 +57,8 @@ static const MachineEntry MACHINES[] = {
     { "studio2", rca_setup, "RCA Studio II (1977)" },
     { "vip", rca_setup, "RCA COSMAC VIP (1977)" },
     { "visicom", rca_setup, "Visicom COM-100 (1978) (alias for studio2) [working]" },
+    { "vsskatekids", mos_setup, "VS. Skate Kid Bros. (1988) (arcade hack) (alias for nes) [working]" },
+    { "vssmb", mos_setup, "VS. Super Mario Bros. (1986) (arcade) (alias for nes) [working]" },
 };
 
 #define N_MACHINES ((int)(sizeof MACHINES / sizeof *MACHINES))

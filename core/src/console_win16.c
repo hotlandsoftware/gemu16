@@ -144,6 +144,10 @@ static void show_output(void) {
     }
 }
 
+bool gemu_ask_yes_no(const char *title, const char *text) {
+    return MessageBox(NULL, text, title, MB_YESNO | MB_ICONINFORMATION | MB_TASKMODAL) == IDYES;
+}
+
 void gemu_console_show(void) {
     if (err_len && err_len <= ERR_BOX_MAX && err_lines <= ERR_BOX_LINES) {
         MessageBox(NULL, err_text, "GEMU", MB_OK | MB_ICONEXCLAMATION | MB_TASKMODAL);

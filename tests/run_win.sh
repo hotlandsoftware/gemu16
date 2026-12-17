@@ -4,6 +4,7 @@
 # the program, in a directory of its own; it writes OUT.TXT and ends
 # Windows.  Prints its output, and fails unless the last line says "checks
 # passed".  (For what the 640K of DOS can't hold.)
+# (Killed after 15 minutes: check-nes takes about 6.)
 set -e
 dosbox=$1
 win=$(realpath "$2")
@@ -31,7 +32,7 @@ SET TEMP=C:\\WINDOWS\\TEMP
 C:\\WINDOWS\\WIN.COM C:\\TEST.EXE
 EXIT
 EOF
-SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout -s KILL 300 \
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout -s KILL 900 \
     "$dosbox" -conf "$dir/test.conf" -nogui -nomenu -fastlaunch > "$dir/dosbox.log" 2>&1 || true
 out=$(find "$dir" -maxdepth 1 -iname out.txt)
 [ -n "$out" ] || { echo "no output; DOSBox-X said:"; tail -5 "$dir/dosbox.log"; exit 1; }

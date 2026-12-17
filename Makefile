@@ -18,7 +18,8 @@ WIN31   ?= $(HOME)/dosbox-x
 WINC := $(WATCOM)/h;$(WATCOM)/h/win
 INCS := -i=core/include -i=core/src -i=cpu/chip8 -i=cpu/rca -i=vga/rca -i=hardware/rca \
         -i=cpu/mos -i=hardware/mos -i=hardware/machine/mos -i=hardware/device -i=hardware \
-        -i=vga/mos -i=hardware/mos/a2600 -i=hardware/machine/mos/a2600 -i=hardware/device/audio
+        -i=vga/mos -i=hardware/mos/a2600 -i=hardware/machine/mos/a2600 -i=hardware/device/audio \
+        -i=audio -i=hardware/mos/nes -i=hardware/machine/mos/nes -i=hardware/device/cart
 # -ml: far code and data; -2: any CPU Windows 3.1 runs on; -zWs: Windows
 # prologues, callbacks finding their data segment through SS
 CFLAGS := -zq -ml -2 -za99 -wx -we -wcd=303 -ox $(INCS)
@@ -43,8 +44,15 @@ A2600_SRCS := cpu/mos/mos6502_dis.c hardware/device/controller/m6532.c hardware/
 # The Atari 400/800: ANTIC/GTIA, POKEY, the PIA's state
 A400_SRCS := vga/mos/antic.c vga/mos/antic_state.c hardware/device/audio/pokey.c \
              hardware/device/audio/pokey_state.c hardware/device/controller/pia6821_state.c
+# The NES family: its PPU, APU, cartridge boards, FDS, pads
+NES_SRCS := vga/mos/rp2c02.c vga/mos/rp2c02_state.c audio/apu2a03.c audio/apu2a03_state.c \
+            $(wildcard hardware/device/cart/*.c) \
+            hardware/device/storage/fds.c hardware/device/storage/fds_hle.c \
+            hardware/device/storage/fds_state.c hardware/device/input/snes_pad.c \
+            hardware/machine/mos/nes/nes_pins.c hardware/machine/mos/nes/nes_cheats.c \
+            hardware/machine/mos/nes/nes_frontend.c hardware/machine/mos/machine_nes.c
 
-SRCS := src/main.c src/chip8_setup.c src/rca_setup.c src/mos_setup.c $(RCA_SRCS) $(MOS_SRCS) $(OKI_SRCS) $(A2600_SRCS) $(A400_SRCS) \
+SRCS := src/main.c src/chip8_setup.c src/rca_setup.c src/mos_setup.c $(RCA_SRCS) $(MOS_SRCS) $(OKI_SRCS) $(A2600_SRCS) $(A400_SRCS) $(NES_SRCS) \
         hardware/machine/mos/machine_atari400.c hardware/machine/mos/machine_atari2600.c hardware/machine/mos/machine_apple1.c hardware/machine/mos/machine_mos.c hardware/machine/mos/machine_kim1.c \
         hardware/machine/mos/machine_magicfly.c hardware/machine/mos/machine_5clown.c \
         core/src/audio_out_win16.c \
@@ -65,7 +73,7 @@ SRCS := src/main.c src/chip8_setup.c src/rca_setup.c src/mos_setup.c $(RCA_SRCS)
 DEV_SRCS := $(wildcard core/src/dev/*.c)
 SRCS += $(DEV_SRCS)
 OBJS := $(SRCS:%.c=build/%.obj)
-HDRS := $(shell find core cpu hardware vga -name '*.h')
+HDRS := $(shell find core cpu hardware vga audio -name '*.h')
 
 # The monitor, but for its window (tests/mon_stubs.inc)
 MON_TEST_SRCS := core/src/monitor.c core/src/monitor_cmds.c core/src/monitor_dev.c \
@@ -99,7 +107,15 @@ A4_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/atari400_core.c $(MOS_SRCS) $(A
                 core/src/state_pages.c core/src/args.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
                 core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 
-.PHONY: all check check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 check-atari400 install clean
+NES_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/nes_core.c $(MOS_SRCS) \
+                 $(filter-out %/machine_nes.c %/nes_frontend.c,$(NES_SRCS)) \
+                 core/src/state_pages.c core/src/args.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
+                 core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
+
+NCART_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/nes_cart.c $(wildcard hardware/device/cart/*.c) \
+                   core/src/memory.c $(DEV_SRCS))
+
+.PHONY: all check check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 check-atari400 check-nes check-nes_cart check-snes_pad install clean
 .DELETE_ON_ERROR:
 all: bin/GEMU.EXE
 
@@ -126,8 +142,13 @@ $(RCA_MACHINE_OBJS): WINFLAGS += -zc -zt=32
 MOS_MACHINE_OBJS := build/hardware/machine/mos/machine_apple1.obj build/src/mos_setup.obj \
                     build/hardware/machine/mos/machine_atari2600.obj \
                     build/hardware/machine/mos/machine_atari400.obj \
-                    $(A2600_SRCS:%.c=build/%.obj) $(A400_SRCS:%.c=build/%.obj)
+                    $(A2600_SRCS:%.c=build/%.obj) $(A400_SRCS:%.c=build/%.obj) \
+                    $(NES_SRCS:%.c=build/%.obj)
 $(MOS_MACHINE_OBJS): WINFLAGS += -zc -zt=32
+# The NES's sound as GEMU's: -op, each floating-point result stored as its
+# type (GEMU's x86-64 SSE rounds each to float or double; the x87 would
+# keep 80 bits between operations)
+$(NES_SRCS:%.c=build/%.obj) build/tests/nes_core.obj: WINFLAGS += -op
 build/tests/kim1_core.obj: WINFLAGS += -zc -zt=32
 # (its stand-ins, 28K, are far data)
 build/tests/atari2600_core.obj: WINFLAGS += -zt=32
@@ -191,6 +212,10 @@ build/dos/%.EXE: build/dos/tests/dev_%.obj $(DEV_OBJS)
 $(DEV_TESTS:%=check-%): check-%: build/dos/%.EXE
 	tests/run_dos.sh $(DOSBOX) $<
 
+# The Super NES pad's shift register (GEMU's own test)
+build/dos/SNESPAD.EXE: build/dos/tests/snes_pad.obj build/dos/hardware/device/input/snes_pad.obj
+	$(OWBIN)/wlink op q sys dos name $@ op stack=8192 $(patsubst %,file %,$^)
+
 build/dos/C8TEST.EXE: $(TEST_OBJS)
 	$(OWBIN)/wlink op q sys dos name $@ op stack=8192 $(patsubst %,file %,$(TEST_OBJS))
 
@@ -232,11 +257,26 @@ build/A4TEST.EXE: $(A4_TEST_OBJS)
 	$(OWBIN)/wlink op q sys windows name $@ op stack=16384,heapsize=4096 \
 	    $(patsubst %,file %,$(A4_TEST_OBJS)) library mmsystem, commdlg
 
+# (its stand-in program and the GEMU's lines, far data)
+build/tests/nes_core.obj: WINFLAGS += -zt=32
+build/tests/nes_core.obj: hardware/machine/mos/machine_nes.c hardware/machine/mos/nes/nes_frontend.c \
+                          tests/mon_stubs.inc tests/nes_script.inc tests/nes_standin.inc \
+                          tests/nes_golden.inc
+
+build/NESTEST.EXE: $(NES_TEST_OBJS)
+	$(OWBIN)/wlink op q sys windows name $@ op stack=16384,heapsize=4096 \
+	    $(patsubst %,file %,$(NES_TEST_OBJS)) library mmsystem, commdlg
+
+build/tests/nes_cart.obj: WINFLAGS += -zt=32
+build/NCARTEST.EXE: $(NCART_TEST_OBJS)
+	$(OWBIN)/wlink op q sys windows name $@ op stack=16384,heapsize=4096 \
+	    $(patsubst %,file %,$(NCART_TEST_OBJS)) library mmsystem, commdlg
+
 build/KIMTEST.EXE: $(KIM_TEST_OBJS)
 	$(OWBIN)/wlink op q sys windows name $@ op stack=16384,heapsize=4096 \
 	    $(patsubst %,file %,$(KIM_TEST_OBJS)) library mmsystem, commdlg
 
-check: check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 check-atari400 $(DEV_TESTS:%=check-%)
+check: check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 check-atari400 check-nes check-nes_cart check-snes_pad $(DEV_TESTS:%=check-%)
 check-chip8: build/dos/C8TEST.EXE
 	tests/run_dos.sh $(DOSBOX) build/dos/C8TEST.EXE
 check-vip: build/dos/VIPTEST.EXE
@@ -255,6 +295,12 @@ check-atari2600: build/A26TEST.EXE
 	tests/run_win.sh $(DOSBOX) $(WIN31) build/A26TEST.EXE
 check-atari400: build/A4TEST.EXE
 	tests/run_win.sh $(DOSBOX) $(WIN31) build/A4TEST.EXE
+check-nes: build/NESTEST.EXE
+	tests/run_win.sh $(DOSBOX) $(WIN31) build/NESTEST.EXE
+check-nes_cart: build/NCARTEST.EXE
+	tests/run_win.sh $(DOSBOX) $(WIN31) build/NCARTEST.EXE
+check-snes_pad: build/dos/SNESPAD.EXE
+	tests/run_dos.sh $(DOSBOX) build/dos/SNESPAD.EXE
 check-kim1: build/KIMTEST.EXE
 	tests/run_win.sh $(DOSBOX) $(WIN31) build/KIMTEST.EXE
 
