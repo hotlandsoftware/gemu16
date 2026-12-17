@@ -231,7 +231,13 @@ static int by_name(const void *a, const void *b) {
     return strcmp(x, y);
 }
 
+static const DosChooserUi text_ui = { dos_choose, dos_input_line };
+
 bool dos_choose_file(const char *title, char *path, size_t len) {
+    return dos_choose_file_with(&text_ui, title, path, len);
+}
+
+bool dos_choose_file_with(const DosChooserUi *ui, const char *title, char *path, size_t len) {
     char dir[144];
     if (!getcwd(dir, sizeof dir)) strcpy(dir, ".");
     char **names = malloc(MAX_FILES * sizeof *names);
@@ -255,11 +261,11 @@ bool dos_choose_file(const char *title, char *path, size_t len) {
         }
         _dos_findclose(&f);
         qsort(names + 1, (size_t)(n - 1), sizeof *names, by_name);
-        int pick = dos_choose(title, dir, (const char *const *)names, n, n > 1 ? 1 : 0);
+        int pick = ui->choose(title, dir, (const char *const *)names, n, n > 1 ? 1 : 0);
         if (pick < 0) break;
         if (pick == 0) {
             path[0] = 0;
-            if (dos_input_line(title, "File name:", path, len) && path[0]) { ok = true; break; }
+            if (ui->input_line(title, "File name:", path, len) && path[0]) { ok = true; break; }
             continue;
         }
         const char *name = names[pick];

@@ -646,6 +646,7 @@ static void vip_input_cfg(const RcaConfig *cfg, GemuDisplayConfig *in) {
     in->ini_section = "rca-vip";
     in->pages       = pages;
     in->n_pages     = keypad ? 2 : 1;
+    in->no_menu     = rca_vip_has_vp601(cfg);   /* (the ASCII keyboard: Esc its own) */
 }
 
 static void vip_input(RcaVipState *s, GemuDisplay *display, uint32_t held) {

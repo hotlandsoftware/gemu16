@@ -722,6 +722,7 @@ void rca_pecom32_run(RcaPecom32State *s, const RcaConfig *cfg) {
     dc.fb_height   = CDP1869_VISIBLE_H;
     dc.scale       = cfg->display_scale;
     dc.ini_section = "pecom";
+    dc.no_menu     = true;                   /* (a keyboard machine: Esc its own) */
     GemuDisplay *display = gemu_display_create(cfg->display_type, &dc);
     if (!display) {
         gemu_err("gemu-rca: pecom32: failed to create display\n");

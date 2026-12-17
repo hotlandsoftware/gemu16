@@ -1269,6 +1269,9 @@ Vt100State *vt100_create(GemuDisplayType dtype, const char *role) {
     Vt100State *t = calloc(1, sizeof(*t));
     if (!t) return NULL;
     if (!gdi_create(t, title)) { vt100_destroy(t); return NULL; }
+#ifdef GEMU_DOS
+    t->view.name = role ? role : "Terminal";      /* (in the View menu) */
+#endif
 
     /* Initialise state */
     t->def_fg   = default_fg;

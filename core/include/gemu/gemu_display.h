@@ -55,6 +55,8 @@ typedef struct {
     bool                 no_rebind;   /* the keys are bound, but the Input menu has no page */
     const GemuInputPage *pages;       /* NULL: one page, named as ini_section */
     int                  n_pages;
+    bool                 no_menu;     /* a keyboard machine (upstream's): its keys are the
+                                       * guest's - in DOS, Esc too (the menu: Ctrl+Alt+M) */
 } GemuDisplayConfig;
 
 /* Opens the window; the keys are the action table's, or GEMU.INI's (in the
@@ -154,6 +156,10 @@ void gemu_window_title(char *buf, size_t len, const char *role, bool paused);
 /* -display win16,show-menubar=off */
 void gemu_display_set_show_menubar(bool show);
 bool gemu_display_show_menubar(void);
+/* (DOS) the key that opens the menus, by its SDL name: -display vga,menu-key=;
+ * NULL: GEMU.INI's, or Escape */
+void gemu_display_set_menu_key(const char *name);
+const char *gemu_display_menu_key(void);
 /* Frame skip, on unless --no-frame-skips: when the machine is running
  * behind - the last frame took longer than 18 ms and it hasn't waited
  * (gemu_sleeps()) since - the window doesn't draw the next frame; never two

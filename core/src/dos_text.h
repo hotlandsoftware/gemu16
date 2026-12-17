@@ -37,3 +37,9 @@ int  dos_choose(const char *title, const char *prompt, const char *const *items,
 /* A file, from a list of the directory's (and its drives' and parents'), or
  * a name typed; false: Esc */
 bool dos_choose_file(const char *title, char *path, size_t len);
+/* The same, asking with these (the menus' dialogs: dos_menu.c) */
+typedef struct {
+    int  (*choose)(const char *title, const char *prompt, const char *const *items, int n, int sel);
+    bool (*input_line)(const char *title, const char *prompt, char *buf, size_t len);
+} DosChooserUi;
+bool dos_choose_file_with(const DosChooserUi *ui, const char *title, char *path, size_t len);

@@ -1423,6 +1423,7 @@ Atari400State *atari400_create(const MosConfig *cfg) {
         dc.actions     = a400_actions;
         dc.n_actions   = A400_NUM_ACTIONS;
         dc.ini_section = "atari400";
+        dc.no_menu     = true;               /* (a keyboard machine: Esc its own) */
         s->display = gemu_display_create(cfg->display_type, &dc);
         if (s->display) {
             gemu_display_set_monitor(s->display, mon);

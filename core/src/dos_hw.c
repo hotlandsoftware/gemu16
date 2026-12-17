@@ -260,6 +260,16 @@ void dos_view_show(DosView *v, int which) {
 }
 
 DosView *dos_view_shown(void) { return shown; }
+int dos_view_count(void) { return n_views; }
+DosView *dos_view_at(int i) { return i >= 0 && i < n_views ? views[i] : NULL; }
+
+static void (*menu_hook)(void *ud);
+static void *menu_hook_ud;
+
+void dos_set_menu_hook(void (*fn)(void *ud), void *ud) {
+    menu_hook = fn;
+    menu_hook_ud = ud;
+}
 
 void dos_view_redraw(void) {
     if (shown) shown->show(shown, shown->which);
@@ -282,6 +292,11 @@ void dos_pump(void) {
             }
             continue;
         }
+        if (ev.down && ev.vk == 'M' && menu_hook && dos_key_held(VK_CONTROL) &&
+            dos_key_held(VK_MENU)) {
+            menu_hook(menu_hook_ud);
+            continue;
+        }
         if (shown && shown->key) shown->key(shown, &ev);
     }
 }
@@ -301,6 +316,184 @@ static void int10(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t dx) {
     int86(0x10, &r, &r);
 #endif
     _enable();       /* (DOS/32A gives back the BIOS's flags: interrupts off, after a mode set) */
+}
+
+/* ── Real-mode interrupts ────────────────────────────────────────────────── */
+
+void dos_real_int(int no, DosRealRegs *r) {
+#ifdef __386__
+    /* DPMI's simulate-a-real-mode-interrupt, with its register block */
+    struct {
+        uint32_t edi, esi, ebp, reserved, ebx, edx, ecx, eax;
+        uint16_t flags, es, ds, fs, gs, ip, cs, sp, ss;
+    } m;
+    memset(&m, 0, sizeof m);
+    m.eax = r->ax; m.ebx = r->bx; m.ecx = r->cx; m.edx = r->dx;
+    m.esi = r->si; m.edi = r->di; m.ebp = r->bp; m.es = r->es; m.ds = r->ds;
+    union REGS x;
+    struct SREGS s;
+    memset(&x, 0, sizeof x);
+    segread(&s);
+    x.w.ax = 0x0300;
+    x.h.bl = (uint8_t)no;
+    x.x.edi = (uint32_t)&m;
+    int386x(0x31, &x, &x, &s);
+    r->ax = (uint16_t)m.eax; r->bx = (uint16_t)m.ebx; r->cx = (uint16_t)m.ecx;
+    r->dx = (uint16_t)m.edx; r->si = (uint16_t)m.esi; r->di = (uint16_t)m.edi;
+    r->bp = (uint16_t)m.ebp; r->es = m.es; r->ds = m.ds;
+    r->cf = (m.flags & 1) != 0;
+#else
+    union REGS x;
+    struct SREGS s;
+    memset(&x, 0, sizeof x);
+    segread(&s);
+    x.x.ax = r->ax; x.x.bx = r->bx; x.x.cx = r->cx; x.x.dx = r->dx;
+    x.x.si = r->si; x.x.di = r->di; s.es = r->es; s.ds = r->ds;
+    /* (int86x has no BP: the BIOS calls that take it aren't made here) */
+    int86x(no, &x, &x, &s);
+    r->ax = x.x.ax; r->bx = x.x.bx; r->cx = x.x.cx; r->dx = x.x.dx;
+    r->si = x.x.si; r->di = x.x.di; r->es = s.es; r->ds = s.ds;
+    r->cf = x.x.cflag != 0;
+#endif
+    _enable();
+}
+
+/* Conventional memory for the BIOS to fill: its segment, and where it is */
+static uint16_t low_seg;
+static uint8_t DOSFAR *low_buf;
+
+static bool low_alloc(void) {
+    if (low_buf) return true;
+#ifdef __386__
+    union REGS r;
+    memset(&r, 0, sizeof r);
+    r.w.ax = 0x0100;                 /* DPMI: DOS memory, 1 KB */
+    r.w.bx = 64;
+    int386(0x31, &r, &r);
+    if (r.w.cflag) return false;
+    low_seg = r.w.ax;
+#else
+    unsigned seg;
+    if (_dos_allocmem(64, &seg) != 0) return false;
+    low_seg = (uint16_t)seg;
+#endif
+    low_buf = DOS_PTR(low_seg, 0);
+    return true;
+}
+
+/* ── The font ────────────────────────────────────────────────────────────── */
+
+#ifndef __386__
+const uint8_t __far *bios_font16(void);
+#pragma aux bios_font16 = \
+    "push bp" "mov ax, 1130h" "mov bx, 0600h" "int 10h" "mov ax, bp" "mov dx, es" "pop bp" \
+    value [dx ax] modify [bx cx es];
+#endif
+
+static uint8_t font16[4096];
+static bool have_font;
+
+const uint8_t *dos_font16(void) {
+    if (have_font) return font16;
+    DosRealRegs r;
+    memset(&r, 0, sizeof r);
+    r.ax = 0x1130;                   /* the BIOS's fonts: ES:BP */
+    r.bx = 0x0600;                   /* the 8x16 */
+#ifdef __386__
+    dos_real_int(0x10, &r);
+    const uint8_t DOSFAR *src = DOS_PTR(r.es, r.bp);
+#else
+    /* (BP: int86x can't give it back - so the call is made here) */
+    const uint8_t DOSFAR *src = bios_font16();
+    _enable();
+#endif
+    for (unsigned i = 0; i < sizeof font16; i++) font16[i] = src[i];
+    have_font = true;
+    return font16;
+}
+
+/* ── VESA ────────────────────────────────────────────────────────────────── */
+
+static uint16_t vesa_mode, vesa_win_seg, vesa_win, vesa_gran_kb, vesa_pitch;
+static uint32_t vesa_bank = 0xFFFFFFFFul;
+static bool vesa_tried;
+
+static uint16_t rd16(const uint8_t DOSFAR *p) { return (uint16_t)(p[0] | p[1] << 8); }
+
+/* The card's 640x480 in 256 colours, through a 64 KB window it can write */
+static bool vesa_find(void) {
+    if (vesa_tried) return vesa_mode != 0;
+    vesa_tried = true;
+    if (!low_alloc()) return false;
+    DosRealRegs r;
+    memset(&r, 0, sizeof r);
+    r.ax = 0x4F00;                   /* the card's information, at low_buf */
+    r.es = low_seg;
+    dos_real_int(0x10, &r);
+    if (r.ax != 0x004F || low_buf[0] != 'V' || low_buf[1] != 'E' || low_buf[2] != 'S' ||
+        low_buf[3] != 'A')
+        return false;
+    /* its modes (copied: the list may be in the buffer the next calls fill) */
+    uint16_t modes[128];
+    int n = 0;
+    const uint8_t DOSFAR *list = DOS_PTR(rd16(low_buf + 16), rd16(low_buf + 14));
+    while (n < 128) {
+        uint16_t m = rd16(list + 2 * n);
+        if (m == 0xFFFF) break;
+        modes[n++] = m;
+    }
+    for (int i = -1; i < n; i++) {
+        uint16_t m = i < 0 ? 0x101 : modes[i];   /* (0x101, VESA's own number, first) */
+        memset(&r, 0, sizeof r);
+        r.ax = 0x4F01;
+        r.cx = m;
+        r.es = low_seg;
+        r.di = 512;
+        dos_real_int(0x10, &r);
+        if (r.ax != 0x004F) continue;
+        const uint8_t DOSFAR *mi = low_buf + 512;
+        uint16_t attr = rd16(mi);
+        if ((attr & 0x19) != 0x19 || (attr & 0x40)) continue;   /* there, colour graphics, windowed */
+        if (rd16(mi + 18) != 640 || rd16(mi + 20) != 480 || mi[25] != 8 || mi[27] != 4) continue;
+        unsigned win = (mi[2] & 5) == 5 ? 0 : (mi[3] & 5) == 5 ? 1 : 2;   /* (there, writable) */
+        if (win > 1 || rd16(mi + 4) == 0 || rd16(mi + 6) < 64) continue;
+        vesa_mode = m;
+        vesa_win = (uint16_t)win;
+        vesa_gran_kb = rd16(mi + 4);
+        vesa_win_seg = rd16(mi + (win ? 10 : 8));
+        vesa_pitch = rd16(mi + 16);
+        return true;
+    }
+    return false;
+}
+
+bool dos_set_mode_vesa(void) {
+    if (!vesa_find()) return false;
+    DosRealRegs r;
+    memset(&r, 0, sizeof r);
+    r.ax = 0x4F02;
+    r.bx = vesa_mode;
+    dos_real_int(0x10, &r);
+    if (r.ax != 0x004F) return false;
+    vesa_bank = 0xFFFFFFFFul;
+    cur_mode = DOS_MODE_VESA;
+    return true;
+}
+
+int dos_vesa_pitch(void) { return vesa_pitch; }
+
+uint8_t DOSFAR *dos_vesa_window(uint32_t off) {
+    uint32_t bank = off >> 16;
+    if (bank != vesa_bank) {
+        DosRealRegs r;
+        memset(&r, 0, sizeof r);
+        r.ax = 0x4F05;
+        r.bx = vesa_win;
+        r.dx = (uint16_t)(bank * 64u / vesa_gran_kb);
+        dos_real_int(0x10, &r);
+        vesa_bank = bank;
+    }
+    return DOS_PTR(vesa_win_seg, 0);
 }
 
 void dos_set_mode(int mode) {
@@ -325,7 +518,7 @@ void dos_set_mode_x(void) {
     outpw(0x3C4, 0x0F02);            /* every plane: clear them */
     uint8_t DOSFAR *vga = DOS_PTR(0xA000, 0);
     for (unsigned i = 0; i < 0x8000u; i++) vga[i] = 0;
-    cur_mode = 0x100;
+    cur_mode = DOS_MODE_X;
 }
 
 void dos_set_dac(int first, int n, const uint32_t *argb) {

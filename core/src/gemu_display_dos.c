@@ -9,12 +9,15 @@
  *
  * The picture is a view (gemu/dos.h): Ctrl+Alt+1 (..N on a machine with
  * several pictures) shows it, the monitor is the next (Ctrl+Alt+2, as in
- * QEMU and GEMU).  F10 or Ctrl+Shift+Tab opens the menus (dos_menu.c).
+ * QEMU and GEMU).  Esc opens the menus over it (dos_menu.c, drawn as the SDL
+ * window's) - another key if GEMU.INI or -display vga,menu-key= says so;
+ * on a keyboard machine (no_menu), whose keys are all its own, and from any
+ * view, Ctrl+Alt+M (QEMU's key for its menu bar).
  */
 #include "gemu_display_priv.h"
 #include "gemu/dos.h"
 #include "gemu/util.h"
-#include "dos_text.h"
+#include "dos_gfx.h"
 #include "dos_menu.h"
 #include <conio.h>
 #include <stdio.h>
@@ -53,6 +56,15 @@ typedef struct DosBackend {
     uint32_t  dac[256];          /* the VGA's colours: pal[i & mask] */
     int       border;            /* the colour round the picture: the darkest */
     bool      dac_dirty, all_dirty, border_dirty, shown, have_frame;
+
+    /* The menus */
+    GemuKey   menu_key;          /* Esc, GEMU.INI's or -display's */
+    bool      no_menu;           /* a keyboard machine: its keys all its own */
+    GfxHost   host;              /* the picture under them (dos_gfx.h) */
+    uint32_t  uses[256];         /* its pixels in each colour */
+    int16_t   colmap[640];       /* under the menus: each column's picture column */
+    int       colmap_w;          /* (the screen width it's for; 0: none yet) */
+    uint32_t  hint_until;        /* "Esc: menu" shown until then (0: not) */
 } DosBackend;
 
 /* ── Binding table (as gemu_display_win16.c's) ───────────────────────────── */
@@ -241,6 +253,8 @@ static void draw_border(DosBackend *b) {
     b->all_dirty = true;             /* (the picture's edge columns shared a byte) */
 }
 
+static void draw_hint(DosBackend *b);
+
 static void draw(GemuDisplay *d) {
     DosBackend *b = d->backend;
     if (!b->shown || !b->rows) return;
@@ -248,6 +262,8 @@ static void draw(GemuDisplay *d) {
         dos_set_dac(0, 256, b->dac);
         b->dac_dirty = false;
         draw_border(b);
+    } else if (b->border_dirty) {
+        draw_border(b);                /* (the hint's gone from it) */
     }
     uint8_t DOSFAR *vga = DOS_PTR(0xA000, 0);
     for (int p = 0; p < 4; p++) {
@@ -264,6 +280,203 @@ static void draw(GemuDisplay *d) {
     }
     memset(b->dirty, 0, (size_t)b->fb_h);
     b->all_dirty = false;
+    draw_hint(b);
+}
+
+/* ── Under the menus ─────────────────────────────────────────────────────── */
+
+/* Where the picture goes on a sw x sh screen: as big as fits, in its shape */
+static void fit(const DosBackend *b, int sw, int sh, int *x0, int *y0, int *w, int *h) {
+    int aw = b->aspect_w, ah = b->aspect_h;
+    if (aw <= 0 || ah <= 0) { aw = b->fb_w; ah = b->fb_h; }
+    int dw = sw, dh = (int)((long)sw * ah / aw);
+    if (dh > sh) { dh = sh; dw = (int)((long)sh * aw / ah); }
+    dh = snap(dh, b->fb_h, sh);
+    dw = snap((int)((long)dh * aw / ah), b->fb_w, sw);
+    if (dw > sw) dw = sw;
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
+    *w = dw; *h = dh;
+    *x0 = (sw - dw) / 2;
+    *y0 = (sh - dh) / 2;
+}
+
+/* The picture's row sy, or the nearest one kept (a tall picture's rows on
+ * a bigger screen than its own) */
+static const uint8_t *row_near(const DosBackend *b, int sy) {
+    for (int k = 0; k < b->fb_h; k++) {
+        if (sy - k >= 0 && b->rows[sy - k]) return b->rows[sy - k];
+        if (sy + k < b->fb_h && b->rows[sy + k]) return b->rows[sy + k];
+    }
+    return NULL;
+}
+
+static void backdrop(void *ud, int x, int y, int w, int h) {
+    DosBackend *b = ud;
+    static uint8_t line[640];
+    int sw = gfx_w(), sh = gfx_h(), x0, y0, dw, dh;
+    if (!b->rows || w > 640) return;
+    fit(b, sw, sh, &x0, &y0, &dw, &dh);
+    if (b->colmap_w != sw) {
+        for (int c = 0; c < sw && c < 640; c++) {
+            long sx = c < x0 || c >= x0 + dw ? -1 : ((long)(c - x0) * b->fb_w + b->fb_w / 2) / dw;
+            b->colmap[c] = (int16_t)(sx >= b->fb_w ? b->fb_w - 1 : sx);
+        }
+        b->colmap_w = sw;
+    }
+    uint8_t edge = gfx_remap((uint8_t)b->border);
+    for (int r = y; r < y + h; r++) {
+        const uint8_t *src = NULL;
+        if (r >= y0 && r < y0 + dh) {
+            int sy = (int)(((long)(r - y0) * b->fb_h + b->fb_h / 2) / dh);
+            src = row_near(b, sy < b->fb_h ? sy : b->fb_h - 1);
+        }
+        for (int c = 0; c < w; c++) {
+            int sx = b->colmap[x + c];
+            line[c] = src && sx >= 0 ? gfx_remap(src[sx]) : edge;
+        }
+        gfx_row(x, r, line, w);
+    }
+}
+
+/* The menus' screen's picture as it is now (and the colours it uses most) */
+static void prepare_menus(DosBackend *b) {
+    memset(b->uses, 0, sizeof b->uses);
+    if (b->rows)
+        for (int y = 0; y < b->fb_h; y++)
+            if (b->rows[y])
+                for (int x = 0; x < b->fb_w; x++) b->uses[b->rows[y][x]]++;
+    b->uses[b->border & 0xFF] += 0x10000ul;      /* (all round the picture) */
+    b->colmap_w = 0;
+    b->host.backdrop = backdrop;
+    b->host.ud = b;
+    b->host.dac = b->dac;
+    b->host.uses = b->uses;
+    gfx_set_host(&b->host);
+    release_all_keys(b);
+}
+
+/* Machine > Menu key... */
+static void change_menu_key(void *ud, int arg) {
+    DosBackend *b = ud;
+    DosKeyEvent ev;
+    (void)arg;
+    dos_gui_ask_key("Menu key", "Press the key that opens the menus.\n"
+                    "(Ctrl+Alt+M opens them too, always.)", &ev);
+    const char *name = gemu_key_name(ev.key);
+    if (!name || !name[0]) return;
+    b->menu_key = ev.key;
+    if (!gemu_ini_write("GEMU", "MenuKey", name))
+        dos_gui_message("GEMU", "GEMU.INI could not be written.", "OK");
+}
+
+/* View > (a view): arg is its number * 16 + which of its screens */
+static void show_view(void *ud, int arg) {
+    (void)ud;
+    DosView *v = dos_view_at(arg >> 4);
+    if (v) dos_view_show(v, arg & 15);
+}
+
+static bool view_is(void *ud, int arg) {
+    (void)ud;
+    DosView *v = dos_view_at(arg >> 4);
+    return v && dos_view_shown() == v && v->which == (arg & 15);
+}
+
+static GemuMenu *find_menu(GemuMenu *bar, const char *label) {
+    for (int i = 0; i < bar->n; i++)
+        if (bar->items[i].type == GEMU_MENU_SUBMENU && strcmp(bar->items[i].label, label) == 0)
+            return bar->items[i].submenu;
+    return NULL;
+}
+
+/* The model's last item moved to index at */
+static void move_last_to(GemuMenu *m, int at) {
+    if (at < 0 || at >= m->n - 1) return;
+    GemuMenuItem it = m->items[m->n - 1];
+    memmove(&m->items[at + 1], &m->items[at], (size_t)(m->n - 1 - at) * sizeof it);
+    m->items[at] = it;
+}
+
+/* The DOS screen's own items: Machine > Menu key..., and the View menu's
+ * screens (QEMU's consoles: Ctrl+Alt+1..N) */
+static void extend_menus(void *ud, GemuMenu *bar) {
+    DosBackend *b = ud;
+    GemuDisplay *d = b->parent;
+    GemuMenu *m = find_menu(bar, "Machine");
+    if (m) {
+        int at = m->n;
+        for (int i = m->n - 1; i >= 0; i--)
+            if (m->items[i].type == GEMU_MENU_SEPARATOR) { at = i; break; }
+        GemuMenuItem *it = gemu_menu_add(m, GEMU_MENU_ACTION, "Menu key...", change_menu_key, b, 0);
+        if (it) {
+            snprintf(it->shortcut, sizeof it->shortcut, "%s",
+                     b->no_menu ? "Ctrl+Alt+M" : gemu_key_name(b->menu_key));
+            move_last_to(m, at);
+        }
+    }
+    int others = 0;
+    for (int i = 0; i < dos_view_count(); i++)
+        if (dos_view_at(i) != &b->view) others++;
+    if (!others) return;
+    GemuMenu *view = find_menu(bar, "View");
+    bool fresh = view == NULL;
+    if (fresh) {
+        view = gemu_menu_add_submenu(bar, "View");
+        if (!view) return;
+        if (bar->n >= 2 && strcmp(bar->items[bar->n - 2].label, "Help") == 0) move_last_to(bar, bar->n - 2);
+    }
+    int number = 1;
+    for (int i = 0; i < dos_view_count(); i++) {
+        DosView *v = dos_view_at(i);
+        if (v == &b->view) {
+            if (fresh) {
+                GemuMenuItem *it = gemu_menu_add(view, GEMU_MENU_RADIO, "Picture", show_view, NULL, i * 16);
+                if (it) {
+                    it->checked = view_is;
+                    snprintf(it->shortcut, sizeof it->shortcut, "Ctrl+Alt+%d", number);
+                }
+            }
+            if (d->n_heads > 1 || fresh) gemu_menu_add_separator(view);
+            number += v->n;
+            continue;
+        }
+        GemuMenuItem *it = gemu_menu_add(view, GEMU_MENU_RADIO, v->name ? v->name : "Screen",
+                                         show_view, NULL, i * 16);
+        if (!it) continue;
+        it->checked = view_is;
+        if (number <= 9) snprintf(it->shortcut, sizeof it->shortcut, "Ctrl+Alt+%d", number);
+        number += v->n;
+    }
+}
+
+static void open_menus(DosBackend *b) {
+    prepare_menus(b);
+    dos_menu_run(b->parent, b->no_menu ? 0 : b->menu_key, extend_menus, b);
+    release_all_keys(b);
+}
+
+static void menu_hook(void *ud) { open_menus(ud); }
+
+/* "Esc: menu", for a while at the start: in the screen's corner */
+static void draw_hint(DosBackend *b) {
+    if (!b->hint_until) return;
+    if ((int32_t)(dos_ms() - b->hint_until) >= 0) {
+        b->hint_until = 0;
+        b->all_dirty = b->border_dirty = true;      /* (the picture under it again) */
+        return;
+    }
+    char hint[48];
+    snprintf(hint, sizeof hint, " %s: menu ",
+             b->no_menu || !gemu_display_show_menubar() ? "Ctrl+Alt+M" : gemu_key_name(b->menu_key));
+    int bright = 0;
+    long best = -1;
+    for (int i = 0; i < 256; i++) {
+        uint32_t c = b->dac[i];
+        long lum = (long)((c >> 16) & 0xFF) * 3 + (long)((c >> 8) & 0xFF) * 6 + (long)(c & 0xFF);
+        if (lum > best) { best = lum; bright = i; }
+    }
+    gfx_text_raw(4, SCREEN_H - 18, hint, (uint8_t)bright, (uint8_t)b->border);
 }
 
 /* ── The view ────────────────────────────────────────────────────────────── */
@@ -288,12 +501,10 @@ static void view_hide(DosView *v) {
 static void view_key(DosView *v, const DosKeyEvent *ev) {
     DosBackend *b = v->ud;
     GemuDisplay *d = b->parent;
-    bool ctrl = dos_key_held(VK_CONTROL), shift = dos_key_held(VK_SHIFT);
-    if (ev->down && ((ev->vk == VK_TAB && ctrl && shift) ||
-                     (ev->vk == VK_F10 && !key_bits(b, ev->key)))) {
-        /* the menus: F10, as in a Windows program, or the SDL window's key */
-        release_all_keys(b);
-        dos_menu_run(d);
+    if (ev->down && !ev->repeat && ev->key && ev->key == b->menu_key && !b->no_menu &&
+        gemu_display_show_menubar() && !key_bits(b, ev->key)) {
+        /* the menus (unless the key's the machine's: bound, or a keyboard's) */
+        open_menus(b);
         return;
     }
     if (!ev->key) return;
@@ -340,6 +551,8 @@ static void do_destroy(GemuDisplay *d) {
     DosBackend *b = d->backend;
     if (!b) return;
     dos_view_remove(&b->view);
+    dos_set_menu_hook(NULL, NULL);
+    gfx_set_host(NULL);
     free_picture(b);
     free(b);
     d->backend = NULL;
@@ -347,35 +560,35 @@ static void do_destroy(GemuDisplay *d) {
 
 static void ui_about(GemuDisplay *d) {
     DosBackend *b = d->backend;
-    release_all_keys(b);
-    dos_message("About GEMU", gemu_display_about_text());
+    prepare_menus(b);
+    dos_gui_message("About GEMU", gemu_display_about_text(), "Close");
 }
 
 static void ui_message(GemuDisplay *d, const char *text) {
     DosBackend *b = d->backend;
-    release_all_keys(b);
-    dos_message("GEMU", text);
+    prepare_menus(b);
+    dos_gui_message("GEMU", text, "OK");
 }
 
 static bool ui_choose_file(GemuDisplay *d, const char *title, char *path, size_t len) {
     DosBackend *b = d->backend;
-    release_all_keys(b);
+    prepare_menus(b);
     path[0] = 0;
-    return dos_choose_file(title, path, len);
+    return dos_gui_choose_file(title, path, len);
 }
 
 static int ui_choose_item(GemuDisplay *d, const char *title, const char *prompt,
                           const char *accept, const char *const *items, int n, int sel) {
     DosBackend *b = d->backend;
-    (void)accept;
-    release_all_keys(b);
-    int picked = dos_choose(title, prompt, items, n, sel);
+    prepare_menus(b);
+    int picked = dos_gui_choose(title, prompt, accept, items, n, sel);
     release_all_keys(b);
     return picked;
 }
 
 static void do_set_input(GemuDisplay *d, const GemuDisplayConfig *cfg) {
     DosBackend *b = d->backend;
+    b->no_menu = cfg->no_menu;
     gemu_input_set_init(&b->inputs, cfg);
     build_bindings(b);
     release_all_keys(b);
@@ -393,7 +606,7 @@ static void ui_input_page_label(GemuDisplay *d, int page, char *buf, size_t len)
 
 static void ui_input_config(GemuDisplay *d, int page) {
     DosBackend *b = d->backend;
-    release_all_keys(b);
+    prepare_menus(b);
     dos_input_dialog(&b->inputs, page);
     build_bindings(b);
     release_all_keys(b);
@@ -401,7 +614,10 @@ static void ui_input_config(GemuDisplay *d, int page) {
 
 static void do_reset_input_bindings(GemuDisplay *d) {
     DosBackend *b = d->backend;
-    if (!gemu_input_reset(&b->inputs)) dos_message("GEMU", "GEMU.INI could not be written.");
+    if (!gemu_input_reset(&b->inputs)) {
+        prepare_menus(b);
+        dos_gui_message("GEMU", "GEMU.INI could not be written.", "OK");
+    }
     build_bindings(b);
     release_all_keys(b);
 }
@@ -422,6 +638,14 @@ GemuDisplay *gemu_display_dos_create(const GemuDisplayConfig *cfg) {
     b->parent = d;
     d->pointer.x = d->pointer.y = -1;
     d->backend = b;
+    b->no_menu = cfg->no_menu;
+    {
+        char name[32];
+        const char *k = gemu_display_menu_key();
+        if (!k && gemu_ini_read("GEMU", "MenuKey", name, sizeof name)) k = name;
+        b->menu_key = k ? gemu_key_from_name(k) : 0;
+        if (!b->menu_key) b->menu_key = gemu_key_from_name("Escape");
+    }
     gemu_input_set_init(&b->inputs, cfg);
     build_bindings(b);
     if (!setup_picture(b, cfg->fb_width, cfg->fb_height, cfg->aspect_w, cfg->aspect_h)) {
@@ -456,7 +680,10 @@ GemuDisplay *gemu_display_dos_create(const GemuDisplayConfig *cfg) {
     b->view.hide = view_hide;
     b->view.key = view_key;
     b->view.ud = b;
+    b->view.name = "Picture";
     dos_view_add(&b->view);
+    dos_set_menu_hook(menu_hook, b);
+    b->hint_until = dos_ms() + 4000u;
     dos_view_show(&b->view, 0);
     return d;
 }

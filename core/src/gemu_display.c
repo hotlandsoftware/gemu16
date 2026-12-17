@@ -18,6 +18,10 @@ void gemu_set_vm_name(const char *name) { snprintf(vm_name, sizeof(vm_name), "%s
 const char *gemu_vm_name(void) { return vm_name[0] ? vm_name : NULL; }
 void gemu_display_set_show_menubar(bool show) { show_menubar = show; }
 bool gemu_display_show_menubar(void) { return show_menubar; }
+
+static const char *menu_key_name;
+void gemu_display_set_menu_key(const char *name) { menu_key_name = name; }
+const char *gemu_display_menu_key(void) { return menu_key_name; }
 void gemu_display_set_frame_skip(bool on) { frame_skip = on; }
 
 #ifndef GEMU_DOS     /* (DOS: ini_dos.c) */

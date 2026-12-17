@@ -199,6 +199,7 @@ bool gemu_terminal_open(const char *title, struct GemuMonitor *mon) {
     dos_init();
     term_view.order = DOS_VIEW_TERMINAL;
     term_view.n = 1;
+    term_view.name = "Terminal";
     term_view.show = term_show;
     term_view.key = term_view_key;
     dos_view_add(&term_view);

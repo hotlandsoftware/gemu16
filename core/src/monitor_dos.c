@@ -139,21 +139,25 @@ static void view_show(DosView *v, int which) {
     draw();
 }
 
+/* The back log moved by n lines (up: +) */
+static void scroll_by(int n) {
+    scroll += n;
+    if (scroll > n_lines - TEXT_ROWS) scroll = n_lines > TEXT_ROWS ? n_lines - TEXT_ROWS : 0;
+    if (scroll < 0) scroll = 0;
+}
+
 static void view_key(DosView *v, const DosKeyEvent *ev) {
     (void)v;
     if (!ev->down) return;
+    bool ctrl = dos_key_held(VK_CONTROL);
     switch (ev->vk) {
     case VK_RETURN: submit(); break;
-    case VK_UP:     recall(-1); break;
-    case VK_DOWN:   recall(1); break;
-    case VK_PRIOR:
-        scroll += TEXT_ROWS - 1;
-        if (scroll > n_lines - TEXT_ROWS) scroll = n_lines > TEXT_ROWS ? n_lines - TEXT_ROWS : 0;
-        break;
-    case VK_NEXT:
-        scroll -= TEXT_ROWS - 1;
-        if (scroll < 0) scroll = 0;
-        break;
+    /* the back log: Ctrl+Up/Down a line, Ctrl+PgUp/PgDn a page (QEMU's
+     * consoles'), PgUp/PgDn too */
+    case VK_UP:     if (ctrl) scroll_by(1); else recall(-1); break;
+    case VK_DOWN:   if (ctrl) scroll_by(-1); else recall(1); break;
+    case VK_PRIOR:  scroll_by(TEXT_ROWS - 1); break;
+    case VK_NEXT:   scroll_by(-(TEXT_ROWS - 1)); break;
     default:
         if (ev->ch == 8) { if (input_len) input[--input_len] = 0; }
         else if (ev->ch >= 0x20 && ev->ch < 0x7F && input_len + 1 < sizeof input) {
@@ -167,6 +171,7 @@ static void view_key(DosView *v, const DosKeyEvent *ev) {
 static void add_view(void) {
     if (in_views) return;
     view.order = DOS_VIEW_MONITOR;
+    view.name = "Monitor";
     view.n = 1;
     view.show = view_show;
     view.key = view_key;

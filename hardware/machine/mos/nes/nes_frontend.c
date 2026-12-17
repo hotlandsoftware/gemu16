@@ -605,6 +605,7 @@ static void nes_input_cfg(const MosConfig *cfg, GemuDisplayConfig *in) {
     static GemuInputPage pages[4];
     int n = 0;
     in->ini_section = "nes-controller";
+    in->no_menu = cfg->famicom_keyboard;      /* (its Esc, and every key, the guest's) */
     if (cfg->is_arcade) {
         in->actions     = vs_nes_actions;
         in->n_actions   = VS_NES_N_ACTIONS;

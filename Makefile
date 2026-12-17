@@ -365,7 +365,7 @@ install-dos: dos
 DOS16_FLAGS := -zq -ml -0 -za99 -wx -we -wcd=303 -ox $(INCS) -bt=dos -dGEMU_DOS
 DOS32_FLAGS := -zq -mf -3r -za99 -wx -we -wcd=303 -ox $(INCS) -bt=dos -dGEMU_DOS \
                -fi=core/include/gemu/flat.h
-DOS_PLATFORM := core/src/dos_hw.c core/src/dos_text.c core/src/dos_menu.c core/src/gemu_display_dos.c \
+DOS_PLATFORM := core/src/dos_hw.c core/src/dos_text.c core/src/dos_menu.c core/src/dos_gfx.c core/src/gemu_display_dos.c \
                 core/src/audio_out_dos.c core/src/tone_out_dos.c core/src/console_dos.c \
                 core/src/monitor_dos.c core/src/util_dos.c core/src/ini_dos.c
 WIN_PLATFORM := core/src/audio_out_win16.c core/src/console_win16.c core/src/gemu_display_win16.c \

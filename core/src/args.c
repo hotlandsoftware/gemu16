@@ -3,6 +3,9 @@
 #include "gemu/gemu.h"
 #include "gemu/gemu_display.h"
 #include "gemu/drive.h"
+#ifdef GEMU_DOS
+#include "gemu/keys.h"
+#endif
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,7 +17,7 @@ typedef struct { GemuDisplayType type; const char *name; const char *desc; } Dis
 
 static const DispEntry display_table[] = {
 #ifdef GEMU_DOS
-    { GEMU_DISPLAY_WIN16, "vga", "The whole screen, VGA, with menus on F10 (the default)" },
+    { GEMU_DISPLAY_WIN16, "vga", "The whole screen, VGA; the menus on Esc (the default)" },
 #else
     { GEMU_DISPLAY_WIN16, "win16", "Native Windows 3.1 window with menu bar (the default)" },
 #endif
@@ -36,6 +39,9 @@ static void print_usage(const GemuArgsDef *def) {
     gemu_out("  %-16s Execution engine  (use -accel ? to list)\n", "-accel TYPE");
     gemu_out("  %-16s Display backend   (use -display ? to list)\n", "-display TYPE");
     gemu_out("  %-16s   show-menubar=on|off (default on)\n", "  [,OPTION...]");
+#ifdef GEMU_DOS
+    gemu_out("  %-16s   menu-key=KEY (default Escape; Ctrl+Alt+M always)\n", "");
+#endif
     gemu_out("  %-16s Window scale factor\n", "-scale N");
     gemu_out("  %-16s Draw every frame, even when running behind\n", "--no-frame-skips");
     if (def->block_devices) {
@@ -135,11 +141,30 @@ static bool parse_display(const GemuArgsDef *def, const char *v, GemuArgs *out) 
             gemu_display_set_show_menubar(false);
         } else if (len == 15 && strncmp(opt, "show-menubar=on", 15) == 0) {
             gemu_display_set_show_menubar(true);
+#ifdef GEMU_DOS
+        } else if (len > 9 && strncmp(opt, "menu-key=", 9) == 0) {
+            static char key[32];
+            size_t kl = len - 9 < sizeof key ? len - 9 : 0;
+            memcpy(key, opt + 9, kl);
+            key[kl] = 0;
+            if (!kl || !gemu_key_from_name(key)) {
+                gemu_err("%s: -display %.*s: no key named '%.*s' (as in GEMU.INI: Escape, F12,\n"
+                         "  Right Ctrl...)\n", def->prog, (int)name_len, v, (int)(len - 9), opt + 9);
+                return false;
+            }
+            gemu_display_set_menu_key(key);
+        } else {
+            gemu_err("%s: -display %.*s: unknown option '%.*s' (supported: show-menubar=on|off,\n"
+                     "  menu-key=KEY)\n", def->prog, (int)name_len, v, (int)len, opt);
+            return false;
+        }
+#else
         } else {
             gemu_err("%s: -display %.*s: unknown option '%.*s' (supported: show-menubar=on|off)\n",
                      def->prog, (int)name_len, v, (int)len, opt);
             return false;
         }
+#endif
     }
     return true;
 }

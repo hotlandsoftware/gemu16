@@ -70,6 +70,7 @@ struct DosView {
     void (*key)(DosView *v, const DosKeyEvent *ev);
     void *ud;
     int   which;        /* (the one shown last) */
+    const char *name;   /* in the View menu (a picture's: its monitors') */
 };
 enum { DOS_VIEW_PICTURE, DOS_VIEW_MONITOR, DOS_VIEW_TERMINAL };   /* (QEMU's: then serial0) */
 
@@ -77,6 +78,10 @@ void     dos_view_add(DosView *v);
 void     dos_view_remove(DosView *v);
 void     dos_view_show(DosView *v, int which);   /* (and hides the one shown) */
 DosView *dos_view_shown(void);
+int      dos_view_count(void);
+DosView *dos_view_at(int i);            /* in Ctrl+Alt order */
+/* Ctrl+Alt+M, whatever view is shown: the menu (QEMU's: its menu bar) */
+void     dos_set_menu_hook(void (*fn)(void *ud), void *ud);
 /* The screen as it was before a text screen (dos_text.c) went over it. */
 void     dos_view_redraw(void);
 /* Read the keys typed: Ctrl+Alt+1..N changes views, the rest goes to the
@@ -91,6 +96,23 @@ int  dos_mode(void);                 /* the one we set last; -1: none yet */
 void dos_set_mode_x(void);
 /* DAC colours first..first+n-1 from ARGB */
 void dos_set_dac(int first, int n, const uint32_t *argb);
+
+/* VESA's 640x480 in 256 colours, if the card has it (a window of 64 KB at
+ * a time: dos_vesa_window()); false: no such mode, nothing changed. */
+bool dos_set_mode_vesa(void);
+#define DOS_MODE_X    0x100          /* dos_mode()'s, for Mode X */
+#define DOS_MODE_VESA 0x101          /* ...and VESA's 640x480 */
+int  dos_vesa_pitch(void);           /* bytes a row */
+/* The 64 KB of the screen from offset off (rounded down to 64 KB) */
+uint8_t DOSFAR *dos_vesa_window(uint32_t off);
+
+/* The VGA BIOS's 8x16 font: 256 characters of 16 bytes, top row first */
+const uint8_t *dos_font16(void);
+
+/* A real-mode interrupt with these registers (and the segments: in the
+ * 32-bit core, the segments of real-mode memory) */
+typedef struct { uint16_t ax, bx, cx, dx, si, di, bp, es, ds; bool cf; } DosRealRegs;
+void dos_real_int(int no, DosRealRegs *r);
 
 /* The text screen: 80x25 cells at B800:0000. */
 #define DOS_COLS 80
