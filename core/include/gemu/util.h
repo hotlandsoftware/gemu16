@@ -31,7 +31,7 @@ unsigned gemu_sleeps(void);
 bool gemu_path_has_ext(const char *path, const char *ext);
 
 /* Where GEMU keeps a file of its own (~/.gemu/FILE; NVRAM, say): here
- * beside GEMU.EXE, in its directory, which is there - ensure_parent_dir
- * has nothing to do. */
+ * beside the program (the core: GCMOS.EXE ...), in its directory, which is
+ * there - ensure_parent_dir has nothing to do. */
 void gemu_config_path(char *out, size_t len, const char *file);
 void gemu_ensure_parent_dir(const char *path);

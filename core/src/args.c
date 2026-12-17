@@ -327,3 +327,24 @@ bool gemu_args_parse(int argc, char **argv,
     }
     return true;
 }
+
+/* ── Usage ────────────────────────────────────────────────────────────────── */
+
+/* The general usage text: GEMU.EXE (the launcher) and every core print it. */
+void gemu_print_usage(const char *prog) {
+    gemu_out("GEMU v" GEMU_VERSION_STR " - Generic EMUlator\n"
+             "Usage: %s -M <machine> [options] [rom]\n\n", prog);
+
+#define OPT(name, desc) gemu_out("  %-20s %s\n", name, desc)
+    gemu_out("Standard options:\n");
+    OPT("-M <machine>",      "Select emulated machine (use -M ? to list all)");
+    OPT("-rom FILE",         "Load ROM image");
+    OPT("-display <type>",   "Display backend (use -display ? to list)");
+    OPT("-scale N",          "Window scale factor");
+    OPT("-D FILE",           "Write messages to FILE");
+    OPT("-h, -help",         "Show this help");
+#undef OPT
+
+    gemu_out("\nUse '-M ?' to list all available machines.\n"
+             "Use '-M <machine> -h' for machine-specific options and examples.\n");
+}

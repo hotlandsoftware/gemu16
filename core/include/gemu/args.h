@@ -26,6 +26,9 @@ typedef struct {
 /* Print "  <name>  <desc>" rows under a heading, with the name column
  * auto-sized. */
 void gemu_print_table(const char *heading, const GemuDevDesc *devs, int n);
+/* the general usage text, for "Usage: PROG -M <machine> ..." (the launcher and
+ * every core print it) */
+void gemu_print_usage(const char *prog);
 
 /* Bitmask helper: GEMU_DISP_F(GEMU_DISPLAY_WIN16) | GEMU_DISP_F(...) */
 #define GEMU_DISP_F(t) (1u << (unsigned)(t))

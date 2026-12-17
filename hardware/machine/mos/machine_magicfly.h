@@ -47,7 +47,7 @@
  * exact byte ranges - verified against the driver's ROM_COPY statements).
  *
  * GEMU16: the picture is pens (palette indices), in the core screen's
- * pixels (px), not ARGB; the NVRAM is NAME.NVR beside GEMU.EXE.
+ * pixels (px), not ARGB; the NVRAM is NAME.NVR beside GCMOS.EXE.
  */
 
 #define MAGICFLY_CPU_HZ            625000u

@@ -1,7 +1,8 @@
-# GEMU16: builds bin/GEMU.EXE, a 16-bit Windows 3.1 program, on Linux with
-# Open Watcom v2 (AUR: openwatcom-v2).
+# GEMU16: builds bin/GEMU.EXE, a 16-bit Windows 3.1 program, and its cores
+# (GCCHIP8.EXE, GCRCA.EXE, GCMOS.EXE), on Linux with Open Watcom v2 (AUR:
+# openwatcom-v2).
 #
-#   make                the emulator
+#   make                the launcher and the cores
 #   make check          the tests, 16-bit, in DOSBox-X (check-NAME: one of them;
 #                       check-kim1 in Windows 3.1, from $(WIN31)/WINDOWS)
 #   make install        copies it and the demos to $(DESTDIR) (default:
@@ -52,27 +53,33 @@ NES_SRCS := vga/mos/rp2c02.c vga/mos/rp2c02_state.c audio/apu2a03.c audio/apu2a0
             hardware/machine/mos/nes/nes_pins.c hardware/machine/mos/nes/nes_cheats.c \
             hardware/machine/mos/nes/nes_frontend.c hardware/machine/mos/machine_nes.c
 
-SRCS := src/main.c src/chip8_setup.c src/rca_setup.c src/mos_setup.c $(RCA_SRCS) $(MOS_SRCS) $(OKI_SRCS) $(A2600_SRCS) $(A400_SRCS) $(NES_SRCS) \
-        hardware/machine/mos/machine_atari400.c hardware/machine/mos/machine_atari2600.c hardware/machine/mos/machine_apple1.c hardware/machine/mos/machine_mos.c hardware/machine/mos/machine_kim1.c \
-        hardware/machine/mos/machine_magicfly.c hardware/machine/mos/machine_5clown.c \
-        core/src/audio_out_win16.c \
-        core/src/state_pages.c \
-        hardware/device/terminal/vt100.c \
-        hardware/machine/rca/machine_vip.c hardware/machine/rca/machine_studio2.c \
-        hardware/machine/rca/machine_pecom.c hardware/machine/rca/machine_destroyer.c \
-        hardware/romdb.c core/src/sha256.c \
-        cpu/chip8/chip8_cpu.c cpu/chip8/chip8_dev.c cpu/chip8/octo.c \
-        hardware/machine/chip8/machine_chip8.c \
+# The cores, a program per family (as GEMU's gemu-core-FAMILY, GCFAMILY.EXE
+# in its 8.3 builds): src/main.c built once per family with its HAVE_
+# define, the family's own sources, and of the shared ones (gemu16.lib)
+# what they use.  GEMU.EXE is the launcher (src/launcher.c).
+CHIP8_FAM_SRCS := src/chip8_setup.c cpu/chip8/chip8_cpu.c cpu/chip8/chip8_dev.c cpu/chip8/octo.c \
+                  hardware/machine/chip8/machine_chip8.c
+RCA_FAM_SRCS := src/rca_setup.c $(RCA_SRCS) \
+                hardware/machine/rca/machine_vip.c hardware/machine/rca/machine_studio2.c \
+                hardware/machine/rca/machine_pecom.c hardware/machine/rca/machine_destroyer.c
+MOS_FAM_SRCS := src/mos_setup.c $(MOS_SRCS) $(OKI_SRCS) $(A2600_SRCS) $(A400_SRCS) $(NES_SRCS) \
+                hardware/machine/mos/machine_atari400.c hardware/machine/mos/machine_atari2600.c \
+                hardware/machine/mos/machine_apple1.c hardware/machine/mos/machine_mos.c \
+                hardware/machine/mos/machine_kim1.c hardware/machine/mos/machine_magicfly.c \
+                hardware/machine/mos/machine_5clown.c hardware/device/terminal/vt100.c
+DEV_SRCS := $(wildcard core/src/dev/*.c)
+SHARED_SRCS := core/src/audio_out_win16.c core/src/state_pages.c hardware/romdb.c core/src/sha256.c \
         core/src/args.c core/src/drive.c core/src/beeper.c core/src/console_win16.c core/src/gemu_display.c \
         core/src/gemu_display_menu.c core/src/gemu_display_win16.c \
         core/src/gemu_menubar_win16.c core/src/input_dialog_win16.c core/src/list_dialog_win16.c \
         core/src/memory.c core/src/menu.c core/src/monitor.c core/src/monitor_cmds.c \
         core/src/monitor_dev.c core/src/monitor_input.c core/src/monitor_symbols.c \
         core/src/monitor_win16.c core/src/screendump.c \
-        core/src/tcg.c core/src/tone_out_win16.c core/src/util.c core/src/video_win16.c core/src/win16_keys.c
-DEV_SRCS := $(wildcard core/src/dev/*.c)
-SRCS += $(DEV_SRCS)
-OBJS := $(SRCS:%.c=build/%.obj)
+        core/src/tcg.c core/src/tone_out_win16.c core/src/util.c core/src/video_win16.c core/src/win16_keys.c \
+        $(DEV_SRCS)
+SHARED_OBJS := $(SHARED_SRCS:%.c=build/%.obj)
+FAMILIES := chip8 rca mos
+CORES := bin/GCCHIP8.EXE bin/GCRCA.EXE bin/GCMOS.EXE
 HDRS := $(shell find core cpu hardware vga audio -name '*.h')
 
 # The monitor, but for its window (tests/mon_stubs.inc)
@@ -117,7 +124,7 @@ NCART_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/nes_cart.c $(wildcard hardwa
 
 .PHONY: all check check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 check-atari400 check-nes check-nes_cart check-snes_pad install clean
 .DELETE_ON_ERROR:
-all: bin/GEMU.EXE
+all: bin/GEMU.EXE $(CORES)
 
 build/%.obj: %.c $(HDRS) Makefile
 	@mkdir -p $(dir $@)
@@ -129,7 +136,8 @@ MON_OBJS := $(patsubst %,build/core/src/%.obj,monitor monitor_cmds monitor_dev m
                                               monitor_symbols monitor_win16 screendump drive)
 $(MON_OBJS): WINFLAGS += -zc -zt=32
 # ... the help, the setups' tables and the menus' strings (into the code)
-CORE_ZC_OBJS := $(patsubst %,build/%.obj,core/src/args src/main src/chip8_setup src/rca_setup \
+CORE_ZC_OBJS := $(patsubst %,build/%.obj,core/src/args src/main_chip8 src/main_rca src/main_mos \
+                src/launcher src/chip8_setup src/rca_setup \
                 core/src/gemu_display core/src/gemu_display_menu core/src/gemu_display_win16 \
                 core/src/gemu_menubar_win16 core/src/input_dialog_win16 core/src/list_dialog_win16 \
                 core/src/menu core/src/util)
@@ -193,17 +201,40 @@ build/gemu16.res: packaging/windows/gemu16.rc packaging/windows/gemu.ico
 	@mkdir -p build
 	cd packaging/windows && INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wrc -q -r -bt=windows -fo=$(CURDIR)/$@ gemu16.rc
 
-bin/GEMU.EXE: $(OBJS) build/gemu16.res
+# main.c, a core's, once per family
+build/src/main_%.obj: src/main.c src/machines.inc $(HDRS) Makefile
+	@mkdir -p $(dir $@)
+	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(WINFLAGS) -dHAVE_$(shell echo $* | tr a-z A-Z) -fo=$@ $<
+build/src/launcher.obj: src/machines.inc
+
+build/gemu16.lib: $(SHARED_OBJS)
+	rm -f $@
+	printf '+%s\n' $^ > build/gemu16.lbc
+	$(OWBIN)/wlib -q -n $@ @build/gemu16.lbc
+
+# link(EXE, module name, description, objects): a Windows program, the
+# shared library's modules it uses, the icon
+define link
 	@mkdir -p bin
-	{ echo "system windows"; echo "name $@"; \
-	  echo "option quiet, map=build/gemu16.map, modname=GEMU"; \
-	  echo "option description 'GEMU - Generic EMUlator'"; \
+	{ echo "system windows"; echo "name $(1)"; \
+	  echo "option quiet, map=build/$(2).map, modname=$(2)"; \
+	  echo "option description '$(3)'"; \
 	  echo "option stack=16384, heapsize=4096"; \
-	  printf 'file %s\n' $(OBJS); \
-	  echo "library mmsystem, commdlg"; } > build/gemu16.lnk
-	$(OWBIN)/wlink @build/gemu16.lnk
+	  printf 'file %s\n' $(4); \
+	  echo "library build/gemu16.lib, mmsystem, commdlg"; } > build/$(2).lnk
+	$(OWBIN)/wlink @build/$(2).lnk
 	@# -s0: no fastload section, the code is too big for one
-	$(OWBIN)/wrc -q -bt=windows -s0 build/gemu16.res $@
+	$(OWBIN)/wrc -q -bt=windows -s0 build/gemu16.res $(1)
+endef
+
+bin/GEMU.EXE: build/src/launcher.obj build/gemu16.lib build/gemu16.res
+	$(call link,$@,GEMU,GEMU - Generic EMUlator,build/src/launcher.obj)
+bin/GCCHIP8.EXE: build/src/main_chip8.obj $(CHIP8_FAM_SRCS:%.c=build/%.obj) build/gemu16.lib build/gemu16.res
+	$(call link,$@,GCCHIP8,GEMU core: CHIP-8,$(filter %.obj,$^))
+bin/GCRCA.EXE: build/src/main_rca.obj $(RCA_FAM_SRCS:%.c=build/%.obj) build/gemu16.lib build/gemu16.res
+	$(call link,$@,GCRCA,GEMU core: RCA COSMAC,$(filter %.obj,$^))
+bin/GCMOS.EXE: build/src/main_mos.obj $(MOS_FAM_SRCS:%.c=build/%.obj) build/gemu16.lib build/gemu16.res
+	$(call link,$@,GCMOS,GEMU core: MOS 6502,$(filter %.obj,$^))
 
 # The device core's tests, GEMU's own: tests/dev_NAME.c, each a program
 DEV_OBJS := $(DEV_SRCS:%.c=build/dos/%.obj)
@@ -311,7 +342,7 @@ check-kim1: build/KIMTEST.EXE
 
 install: all
 	mkdir -p $(DESTDIR)
-	cp bin/GEMU.EXE tests/data/chip8/DEMO.8O tests/data/chip8/BEEP.8O \
+	cp bin/GEMU.EXE $(CORES) tests/data/chip8/DEMO.8O tests/data/chip8/BEEP.8O \
 	   tests/data/rca/VIPDEMO.BIN $(DESTDIR)/
 
 clean:

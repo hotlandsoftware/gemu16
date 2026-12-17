@@ -4,7 +4,7 @@
  * block of its own; each CPU runs instruction by instruction (GEMU's way)
  * only when it must: the main CPU while the monitor has breakpoints, the
  * sound CPU while the OKI is heard, else in runs; the NVRAM is 5CLOWN.NVR
- * beside GEMU.EXE. */
+ * beside GCMOS.EXE. */
 #include "machine_5clown.h"
 #include "gemu/console.h"
 #include "gemu/util.h"

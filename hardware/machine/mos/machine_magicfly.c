@@ -3,7 +3,7 @@
  * pens in the core screen's pixels (px), shown and dumped through the
  * palette; the CPU runs instruction by instruction (GEMU's way) only while
  * the DAC is heard or the monitor has breakpoints, else in runs; the
- * NVRAM is NAME.NVR beside GEMU.EXE. */
+ * NVRAM is NAME.NVR beside GCMOS.EXE. */
 #include "machine_magicfly.h"
 #include "gemu/console.h"
 #include "gemu/util.h"
