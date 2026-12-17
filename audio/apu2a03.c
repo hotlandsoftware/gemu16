@@ -361,7 +361,9 @@ static void fast_forward(Apu2a03 *a, uint32_t n) {
 static uint64_t next_event(const Apu2a03 *a) {
     /* the next output sample: sample_acc + d >= clock_pps */
     double room = a->clock_pps - a->sample_acc;
-    uint64_t d = room < 1.0 ? 1u : (uint64_t)room;
+    /* (GEMU16: room is a sample's cycles, about 41: through int32_t, an
+     * inline conversion, not Watcom's __FDU87 call for uint64_t) */
+    uint64_t d = room < 1.0 ? 1u : room < 2147483647.0 ? (uint32_t)(int32_t)room : (uint64_t)room;
     if (a->sample_acc + (double)d < a->clock_pps) d++;
     while (d > 1 && a->sample_acc + (double)(d - 1) >= a->clock_pps) d--;
 

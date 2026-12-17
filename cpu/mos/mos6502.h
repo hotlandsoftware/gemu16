@@ -21,9 +21,10 @@
  *   - the counts are 32-bit, as a CPU's loop can afford, and cycle_hi /
  *     insn_hi count how many times they went round: mos6502_cycles() and
  *     mos6502_insns() are GEMU's 64-bit counts
- *   - GEMU's fast reads (fast_rd) are direct[]: pages of mem the CPU reads
- *     (and writes) itself instead of calling mem_read (mem_write); the
- *     machine keeps them true to what the calls would do
+ *   - besides GEMU's fast reads (fast_rd, fast_until 32-bit, below) there
+ *     is direct[]: pages of mem the CPU reads (and writes) itself instead
+ *     of calling mem_read (mem_write); the machine keeps them true to what
+ *     the calls would do
  *   - mos6502_run() goes through a run of instructions, stopping before
  *     one at trap_pc when trap_on */
 typedef struct Mos6502 {
@@ -43,6 +44,15 @@ typedef struct Mos6502 {
     void    *mem_ud;
     uint8_t *mem;           /* 64 KB from the start of a segment, for direct[] */
     uint8_t  direct[256];   /* MOS6502_DIRECT_*, by page (all 0: every access a call) */
+    /* GEMU's optional reads without a call (fast_rd NULL: none).  While
+     * cycle_count, counted for the read, is before fast_until (32-bit: the
+     * difference, as int32_t, below 0), a read of a page whose fast_rd
+     * entry is set is the host byte there, also stored in *fast_bus, and
+     * mem_read isn't called.  The machine keeps them true to what mem_read
+     * would do.  (A direct[] page is read from mem first.) */
+    const uint8_t *const *fast_rd;
+    uint8_t  *fast_bus;
+    uint32_t  fast_until;
 
     bool irq;             /* level-sensitive: true = IRQ line asserted */
     bool nmi;             /* edge-triggered: set to true to request NMI */

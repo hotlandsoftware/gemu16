@@ -149,6 +149,11 @@ $(MOS_MACHINE_OBJS): WINFLAGS += -zc -zt=32
 # type (GEMU's x86-64 SSE rounds each to float or double; the x87 would
 # keep 80 bits between operations)
 $(NES_SRCS:%.c=build/%.obj) build/tests/nes_core.obj: WINFLAGS += -op
+# ...and the hot paths' small functions inlined (-oe): in Windows' protected
+# mode a far call (a segment load) costs the more.  (The 6502's too, for
+# every machine: its rd() and wr() at every access.)
+build/vga/mos/rp2c02.obj build/audio/apu2a03.obj build/hardware/machine/mos/machine_nes.obj \
+build/tests/nes_core.obj build/cpu/mos/mos6502.obj: WINFLAGS += -oe=40
 build/tests/kim1_core.obj: WINFLAGS += -zc -zt=32
 # (its stand-ins, 28K, are far data)
 build/tests/atari2600_core.obj: WINFLAGS += -zt=32

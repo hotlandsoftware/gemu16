@@ -1,5 +1,6 @@
 #include "mos6502.h"
 #include "gemu/console.h"
+#include "gemu/util.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -18,8 +19,12 @@ static inline uint8_t rd(Mos6502 *c, uint16_t a) {
     uint8_t v;
     c->cycle_count++;
     a &= c->addr_mask;
+    const uint8_t *p;
     if (c->direct[a >> 8] & MOS6502_DIRECT_RD)
         v = c->mem[a];
+    else if (c->fast_rd && (int32_t)(c->cycle_count - c->fast_until) < 0 &&
+             (p = c->fast_rd[a >> 8]) != NULL)
+        *c->fast_bus = v = p[a & 0xFFu];
     else
         v = c->mem_read(a, c->mem_ud);
     c->data_bus = v;
@@ -274,10 +279,10 @@ void mos6502_reset(Mos6502 *cpu) {
 }
 
 uint64_t mos6502_cycles(const Mos6502 *cpu) {
-    return ((uint64_t)cpu->cycle_hi << 32) | cpu->cycle_count;
+    return gemu_u64(cpu->cycle_hi, cpu->cycle_count);   /* (GEMU16: no 64-bit shift) */
 }
 uint64_t mos6502_insns(const Mos6502 *cpu) {
-    return ((uint64_t)cpu->insn_hi << 32) | cpu->insn_count;
+    return gemu_u64(cpu->insn_hi, cpu->insn_count);
 }
 
 /* ── Main step ───────────────────────────────────────────────────────────── */

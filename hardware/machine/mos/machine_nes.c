@@ -18,6 +18,7 @@
 #include "romdb.h"
 #include "gemu/console.h"
 #include "gemu/memory.h"
+#include "gemu/util.h"
 #include "apu2a03.h"
 #include "apu2a03_state.h"
 #include "rp2c02_state.h"
@@ -66,10 +67,10 @@ static uint8_t nes_pal3bit(uint8_t v) {
 static uint64_t nes_cycles(const NesState *s) {
     uint32_t lo = s->cpu.cycle_count, hi = s->cpu.cycle_hi;
     if (s->in_step && lo < s->step_c0) hi++;
-    return ((uint64_t)hi << 32) | lo;
+    return gemu_u64(hi, lo);         /* (GEMU16: no 64-bit shift) */
 }
 static void nes_set_cycles(NesState *s, uint64_t n) {
-    uint32_t lo = (uint32_t)n, hi = (uint32_t)(n >> 32);
+    uint32_t lo = (uint32_t)n, hi = gemu_u64_hi(n);
     if (s->in_step && lo < s->step_c0) hi--;
     s->cpu.cycle_count = lo;
     s->cpu.cycle_hi = hi;
@@ -1552,6 +1553,9 @@ typedef struct NesCore {
     GemuDevice  *board, *cpu, *ppu, *apu, *cart, *fds;
     /* N2: the buses and the interrupt lines */
     GemuSpace   *bus, *ppu_bus;
+    /* (GEMU16: their generations, read in place: a far call to
+     * gemu_space_generation() at every access was the dearer part) */
+    const uint32_t *bus_gen, *ppu_bus_gen;
     GemuMapping *gg;                     /* the Game Genie's layer */
     GemuMapping *prg_map[4];             /* the board's PRG windows, read-only */
     GemuHuge     prg_ptr[4];             /* (GEMU16: huge, as the cartridge's memory) */
@@ -1575,8 +1579,7 @@ typedef struct NesCore {
      * is page_gen. */
     uint8_t     *page[2][256];
     uint32_t     page_gen;
-    /* (GEMU16: no fast_rd - the 6502 here reads by call, or straight from
-     * one 64 KB view, which banked PRG and mirrored RAM aren't) */
+    const uint8_t *fast_rd[256];         /* page[0] for the CPU's own reads: NULL = slow */
     /* nes_idle_skip(): the last short loop's head and the CPU there */
     struct {
         uint16_t pc;                     /* 0: none */
@@ -1597,9 +1600,10 @@ static uint8_t nes_page_slow;
 
 static inline uint8_t *nes_page(NesState *s, uint16_t addr, bool write) {
     NesCore *c = s->core;
-    uint32_t gen = gemu_space_generation(c->bus);
+    uint32_t gen = *c->bus_gen;
     if (c->page_gen != gen) {
         memset(c->page, 0, sizeof c->page);
+        memset(c->fast_rd, 0, sizeof c->fast_rd);
         c->page_gen = gen;
     }
     uint8_t **slot = &c->page[write][addr >> 8];
@@ -1607,6 +1611,7 @@ static inline uint8_t *nes_page(NesState *s, uint16_t addr, bool write) {
         uint32_t avail;
         uint8_t *p = gemu_space_ptr(c->bus, addr & 0xFF00u, write, &avail);
         *slot = p && avail >= 256 ? p : NES_PAGE_SLOW;
+        if (!write && *slot != NES_PAGE_SLOW) c->fast_rd[addr >> 8] = p;
     }
     return *slot == NES_PAGE_SLOW ? NULL : *slot;
 }
@@ -1615,19 +1620,38 @@ static inline void nes_loop_touch(NesState *s) {
     if (s->core) s->core->loop_touched = true;
 }
 
-/* (GEMU16) GEMU gives the CPU's own reads of plain memory to it here
- * (Mos6502.fast_rd), for as long as nes_fast_page() would give them; this
- * 6502 has no such thing, so every read takes nes_cpu_read(), which gives
- * them straight from nes_fast_page() - the same bytes, the same cycles. */
+/* The CPU's own reads without a call (Mos6502.fast_rd) for as long as
+ * nes_fast_page() would give them - until the APU or PPU must catch up -
+ * when nothing else is in the way.  Worked out again after whatever can
+ * change that: a slow access (catching up, DMA, a mapper write), the PPU
+ * caught up between instructions, and the start of a run.  (GEMU16: the
+ * 6502's fast_until is 32-bit, its cycle_count's word - off, fast_rd NULL,
+ * when it's already here, and at most 2^30 cycles on.) */
 static void nes_fast_refresh(NesState *s) {
-    (void)s;
+    NesCore *c = s->core;
+    uint64_t until = 0, now = nes_cycles(s);
+    if (c && s->cpu.mem_read == nes_cpu_read && !s->dma_halt && !s->mon_watch &&
+        !s->pins_bad && s->pins.version == s->pins_seen &&
+        c->page_gen == *c->bus_gen) {
+        /* nes_fast_page(): cycle <= apu_deadline, cycle < ppu_deadline */
+        until = s->apu_deadline == UINT64_MAX ? UINT64_MAX : s->apu_deadline + 1;
+        if (s->ppu_deadline < until) until = s->ppu_deadline;
+    }
+    if (until <= now) {
+        s->cpu.fast_rd = NULL;
+        return;
+    }
+    if (until - now > 0x40000000uL) until = now + 0x40000000uL;
+    s->cpu.fast_rd = c->fast_rd;
+    s->cpu.fast_bus = &s->cpu_bus;
+    s->cpu.fast_until = (uint32_t)until;
 }
 
 static inline uint8_t *nes_fast_page(NesState *s, uint16_t addr, bool write) {
     NesCore *c = s->core;
     uint64_t cc = nes_cycles(s);
     if (!c || cc > s->apu_deadline || cc >= s->ppu_deadline || s->dma_halt ||
-        c->page_gen != gemu_space_generation(c->bus))
+        c->page_gen != *c->bus_gen)
         return NULL;
     uint8_t *p = c->page[write][addr >> 8];
     /* nes_pins_any(), without its four masks: every change bumps the
@@ -1639,7 +1663,7 @@ static inline uint8_t *nes_fast_page(NesState *s, uint16_t addr, bool write) {
 
 static inline uint8_t *nes_ppu_page(NesState *s, uint16_t addr, bool write) {
     NesCore *c = s->core;
-    uint32_t gen = gemu_space_generation(c->ppu_bus);
+    uint32_t gen = *c->ppu_bus_gen;
     if (c->ppage_gen != gen) {
         memset(c->ppage, 0, sizeof c->ppage);
         c->ppage_gen = gen;
@@ -1756,6 +1780,8 @@ static bool nes_bus_build(NesState *s) {
     if (!(c->bus = gemu_space_new(m, "program", 16, 8, GEMU_LITTLE_ENDIAN)) ||
         !(c->ppu_bus = gemu_space_new(m, "ppu", 14, 8, GEMU_LITTLE_ENDIAN)))
         return false;
+    c->bus_gen = gemu_space_generation_ptr(c->bus);
+    c->ppu_bus_gen = gemu_space_generation_ptr(c->ppu_bus);
     bool ok = gemu_space_map_ram(c->bus, 0x0000, 0x800, s->ram, 0, 0) &&
               gemu_space_mirror(c->bus, 0x0000, 0x2000, 0x07FF) &&
               gemu_space_map(c->bus, 0x2000, 8, &nes_bus_ppu, s, 0, 0) &&
@@ -1874,6 +1900,7 @@ static uint32_t nes_exec_run(void *ud, uint32_t budget) {   /* (GEMU16: 32-bit b
         }
     }
     nes_sync_ppu_to_cpu(s, nes_cycles(s));   /* all caught up between runs */
+    s->cpu.fast_rd = NULL;                   /* until the next run looks again */
     if (c->stopped || s->ppu.dirty)
         gemu_machine_stop(c->machine);
     return (uint32_t)(nes_cycles(s) - start);

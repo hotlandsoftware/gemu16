@@ -6,6 +6,7 @@
 #include "a2600_cart.h"
 #include "gemu/monitor.h"
 #include "gemu/gemu_display.h"
+#include "gemu/util.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -131,7 +132,7 @@ typedef struct Atari2600State {
 static inline uint64_t a26_cycles(const Atari2600State *s) {
     uint32_t hi = s->cpu.cycle_hi;
     if (s->cpu.cycle_count < s->step_lo) hi++;
-    return ((uint64_t)hi << 32) | s->cpu.cycle_count;
+    return gemu_u64(hi, s->cpu.cycle_count);   /* (GEMU16: no 64-bit shift) */
 }
 /* ...and after one, which (mos6502_step(), _reset()) moved cycle_hi on. */
 static inline void a26_cycles_done(Atari2600State *s) {

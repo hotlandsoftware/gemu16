@@ -880,18 +880,20 @@ static void fetch_span(Rp2c02 *ppu, uint32_t m) {
     ppu->dot = dot;
 }
 
-/* spread[h][b]: bits 7-4 (h = 0) or 3-0 (h = 1) of b, one per byte, most
- * significant byte first - a tile row's planes to one byte per pixel. */
-static uint32_t spread[2][256];
-
-static void init_spread(void) {
-    if (spread[0][0x80]) return;
-    for (int b = 0; b < 256; b++)
-        for (int j = 0; j < 4; j++) {
-            spread[0][b] |= (uint32_t)((b >> (7 - j)) & 1) << (24 - 8 * j);
-            spread[1][b] |= (uint32_t)((b >> (3 - j)) & 1) << (24 - 8 * j);
-        }
-}
+/* (GEMU16: GEMU's spread[][] makes each tile row a uint32_t pair and takes
+ * its pixels with 32-bit shifts - library calls in 16-bit code.  Here
+ * plane_bits[b]: bit 7-j of b in byte j - so the four planes' entries, each
+ * shifted to its bit, ORed (a 16-bit word, two pixels, at a time) give the
+ * eight pixels' 4-bit indices, byte j pixel j.  A constant: with -zc it is
+ * in the code segment, read through CS - no segment register to load, which
+ * in protected mode costs.) */
+typedef union { uint8_t b[8]; uint16_t w[4]; } PlaneBits;
+#define PB1(b)  {{ ((b) >> 7) & 1, ((b) >> 6) & 1, ((b) >> 5) & 1, ((b) >> 4) & 1, \
+                   ((b) >> 3) & 1, ((b) >> 2) & 1, ((b) >> 1) & 1, (b) & 1 }}
+#define PB4(b)  PB1(b), PB1((b) + 1), PB1((b) + 2), PB1((b) + 3)
+#define PB16(b) PB4(b), PB4((b) + 4), PB4((b) + 8), PB4((b) + 12)
+#define PB64(b) PB16(b), PB16((b) + 16), PB16((b) + 32), PB16((b) + 48)
+static const PlaneBits plane_bits[256] = { PB64(0), PB64(64), PB64(128), PB64(192) };
 
 /* Visible line, rendering on: m dots from ppu->dot, all within 1-255.  The
  * dot-by-dot work of rp2c02_tick() there (background shifters and fetches,
@@ -975,7 +977,6 @@ static void visible_span(Rp2c02 *ppu, uint32_t m) {
     uint8_t pal16[16];
     for (int i = 0; i < 16; i++) pal16[i] = pal[(i & 3) ? i : 0];
     const unsigned wsh = fx - 7u;                         /* window: bits fx .. fx-7 */
-    init_spread();
 
     dot = dot0;
     while (dot < end) {
@@ -999,9 +1000,10 @@ static void visible_span(Rp2c02 *ppu, uint32_t m) {
                 if (!p_nt || !p_at) break;
                 const uint8_t n = p_nt[a_nt & 0xFFu];
                 const uint16_t a_lo = (uint16_t)(pt_base + ((uint16_t)n << 4) + ((v >> 12) & 7u));
-                const uint16_t a_hi = (uint16_t)(a_lo + 8u);
-                const uint8_t *p_lo = pg[a_lo >> 8], *p_hi = pg[a_hi >> 8];
-                if (!p_lo || !p_hi) break;
+                /* (GEMU16: the high plane, 8 bytes on in the 16-byte
+                 * tile, is always in the low plane's page: one lookup) */
+                const uint8_t *p_lo = pg[a_lo >> 8];
+                if (!p_lo) break;
                 lo  = (uint16_t)(((lo  << 1) & 0xFF00u) | pt_lo);
                 hi  = (uint16_t)(((hi  << 1) & 0xFF00u) | pt_hi);
                 alo = (uint16_t)(((alo << 1) & 0xFF00u) | (at_lo ? 0x00FFu : 0));
@@ -1011,29 +1013,36 @@ static void visible_span(Rp2c02 *ppu, uint32_t m) {
                 at_lo = at & 1u;
                 at_hi = (at >> 1) & 1u;
                 pt_lo = p_lo[a_lo & 0xFFu];
-                pt_hi = p_hi[a_hi & 0xFFu];
+                pt_hi = p_lo[(a_lo & 0xFFu) + 8u];
                 if ((v & 0x001Fu) == 31) v = (uint16_t)((v & ~0x001Fu) ^ 0x0400u);   /* incr_coarse_x() */
                 else v++;
 
                 /* bits 0-1 the pixel, 2-3 its palette; one byte per dot */
                 const unsigned wl = (lo >> wsh) & 0xFFu, wh = (hi >> wsh) & 0xFFu;
                 const unsigned wal = (alo >> wsh) & 0xFFu, wah = (ahi >> wsh) & 0xFFu;
-                uint32_t ia = spread[0][wl] | spread[0][wh] << 1 | spread[0][wal] << 2 | spread[0][wah] << 3;
-                uint32_t ib = spread[1][wl] | spread[1][wh] << 1 | spread[1][wal] << 2 | spread[1][wah] << 3;
+                PlaneBits ix;          /* (indexed, not through pointers: those would be far) */
+#define PB_W(k) ix.w[k] = (uint16_t)(plane_bits[wl].w[k] | plane_bits[wh].w[k] << 1 | \
+                                     plane_bits[wal].w[k] << 2 | plane_bits[wah].w[k] << 3)
+                PB_W(0); PB_W(1); PB_W(2); PB_W(3);
+#undef PB_W
                 const int x = dot - 1;
                 uint8_t *o = out + x;
                 const uint8_t *spk = sp + (dot - dot0);
-                uint32_t any = 0;
+                bool any = false;
                 if (n_spr && show_spr) {
-                    uint32_t s0, s1;
-                    memcpy(&s0, spk, 4); memcpy(&s1, spk + 4, 4);
-                    any = s0 | s1;
+                    const uint16_t *s = (const uint16_t *)spk;   /* (sp: any alignment will do on x86) */
+                    any = (s[0] | s[1] | s[2] | s[3]) != 0;
                 }
-                for (int j = 0; j < 8; j++) {
-                    const unsigned idx = (j < 4 ? ia >> (24 - 8 * j) : ib >> (56 - 8 * j)) & 0x0Fu;
+                if (!any) {
+                    o[0] = pal16[ix.b[0]]; o[1] = pal16[ix.b[1]];
+                    o[2] = pal16[ix.b[2]]; o[3] = pal16[ix.b[3]];
+                    o[4] = pal16[ix.b[4]]; o[5] = pal16[ix.b[5]];
+                    o[6] = pal16[ix.b[6]]; o[7] = pal16[ix.b[7]];
+                } else for (int j = 0; j < 8; j++) {
+                    const unsigned idx = ix.b[j];
                     uint8_t color = pal16[idx];
                     uint8_t spx;
-                    if (any && (spx = spk[j]) != 0) {
+                    if ((spx = spk[j]) != 0) {
                         const unsigned bg_px = idx & 3u;
                         if ((spx & 0x80u) && bg_px && x + j < 255) {
                             if (!(ppu->ppustatus & PPUSTAT_SPR0_HIT))
