@@ -69,6 +69,7 @@ struct GemuDisplay {
 };
 
 GemuDisplay *gemu_display_win16_create(const GemuDisplayConfig *cfg);
+GemuDisplay *gemu_display_dos_create(const GemuDisplayConfig *cfg);   /* (GEMU_DOS) */
 
 /* For the backend: a character was typed. */
 void gemu_display_push_raw(GemuDisplay *d, uint8_t ch);

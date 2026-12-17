@@ -14,8 +14,16 @@
 #define DIGITS 8
 
 /* hi:lo / d (hi < d): the quotient in the low word, the remainder in the high */
+#ifdef __386__
+/* (32-bit: the C, which is the one instruction there) */
+static uint32_t div32(uint16_t hi, uint16_t lo, uint16_t d) {
+    uint32_t n = (uint32_t)hi << 16 | lo;
+    return (n / d) | (n % d) << 16;
+}
+#else
 extern uint32_t div32(uint16_t hi, uint16_t lo, uint16_t d);
 #pragma aux div32 = "div bx" parm [dx] [ax] [bx] value [dx ax] modify exact [ax dx];
+#endif
 
 /* out = a * b (below 2^128) */
 static void mul(uint16_t out[DIGITS], uint64_t a, uint64_t b) {

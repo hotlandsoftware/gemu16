@@ -1,7 +1,11 @@
 /* The display layer every machine uses: see gemu/gemu_display.h. */
 #include "gemu_display_priv.h"
 #include "gemu/util.h"
+#ifdef GEMU_DOS
+#include "gemu/dos.h"
+#else
 #include "gemu/video_win16.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +20,7 @@ void gemu_display_set_show_menubar(bool show) { show_menubar = show; }
 bool gemu_display_show_menubar(void) { return show_menubar; }
 void gemu_display_set_frame_skip(bool on) { frame_skip = on; }
 
+#ifndef GEMU_DOS     /* (DOS: ini_dos.c) */
 bool gemu_ini_read(const char *section, const char *key, char *buf, int bufsz) {
     /* (a control character won't do for "not there": Windows trims those) */
     static const char none[] = "<none>";
@@ -26,6 +31,7 @@ bool gemu_ini_read(const char *section, const char *key, char *buf, int bufsz) {
 bool gemu_ini_write(const char *section, const char *key, const char *value) {
     return WritePrivateProfileString(section, key, value, "GEMU.INI") != 0;
 }
+#endif
 
 /* ── Input bindings (gemu_display_priv.h) ────────────────────────────────── */
 
@@ -100,7 +106,11 @@ void gemu_window_title(char *buf, size_t len, const char *role, bool paused) {
 }
 
 GemuDisplay *gemu_display_create(GemuDisplayType type, const GemuDisplayConfig *cfg) {
+#ifdef GEMU_DOS
+    GemuDisplay *d = type == GEMU_DISPLAY_WIN16 ? gemu_display_dos_create(cfg) : NULL;
+#else
     GemuDisplay *d = type == GEMU_DISPLAY_WIN16 ? gemu_display_win16_create(cfg) : NULL;
+#endif
     return d;
 }
 
@@ -212,7 +222,12 @@ GemuPointerState gemu_display_get_pointer(const GemuDisplay *d) {
 void gemu_display_wait(GemuDisplay *d) {
     /* what came before this call was handled without the machine seeing it */
     if (d->quit || d->reset || !d->paused) return;
+#ifdef GEMU_DOS
+    uint32_t t0 = gemu_host_ms();       /* (DOS: a little while - the keys come at the poll) */
+    while (gemu_host_ms() - t0 < 10) dos_idle();
+#else
     WaitMessage();
+#endif
 }
 
 bool gemu_display_is_key_held(GemuDisplay *d, const char *name) {

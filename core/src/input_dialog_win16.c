@@ -204,7 +204,7 @@ bool gemu_input_dialog_win16(HWND owner, const GemuInputSet *set, int page) {
             if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) {
                 /* (not the Enter that picked the button, still held: it
                  * repeats) */
-                const char *name = gemu_win16_key_name(gemu_win16_key_from_vk(msg.wParam, msg.lParam));
+                const char *name = gemu_key_name(gemu_key_from_vk(msg.wParam, msg.lParam));
                 if (!(HIWORD(msg.lParam) & KF_REPEAT) && *name) bind(&d, d.capturing, name);
                 continue;                     /* nothing else sees it */
             }

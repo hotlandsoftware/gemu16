@@ -1,8 +1,9 @@
 /*
- * win16_keys.c - SDL2's key names for the keys the window reports: see
- * gemu/video_win16.h.  GEMU's win32_keys.c, without SDL's key codes.
+ * keys.c - SDL2's key names for the keys the window reports: see
+ * gemu/keys.h.  GEMU's win32_keys.c, without SDL's key codes.
  */
-#include "gemu/video_win16.h"
+#include "gemu/keys.h"
+#include <stddef.h>
 #include <string.h>
 
 #define VK(v)  (GEMU_KEY_VK + (v))
@@ -36,7 +37,7 @@ static const struct { GemuKey key; const char *name; } key_names[] = {
 
 static int lower(int c) { return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c; }
 
-GemuKey gemu_win16_key_from_name(const char *name) {
+GemuKey gemu_key_from_name(const char *name) {
     if (!name || !*name) return 0;
     for (size_t i = 0; i < sizeof key_names / sizeof *key_names; i++)
         if (stricmp(name, key_names[i].name) == 0) return key_names[i].key;
@@ -46,7 +47,7 @@ GemuKey gemu_win16_key_from_name(const char *name) {
     return 0;
 }
 
-const char *gemu_win16_key_name(GemuKey key) {
+const char *gemu_key_name(GemuKey key) {
     static char one[2];
     for (size_t i = 0; i < sizeof key_names / sizeof *key_names; i++)
         if (key_names[i].key == key) return key_names[i].name;
@@ -57,7 +58,7 @@ const char *gemu_win16_key_name(GemuKey key) {
     return "";
 }
 
-GemuKey gemu_win16_key_from_vk(WPARAM vk, LPARAM lp) {
+GemuKey gemu_key_from_vk(unsigned vk, uint32_t lp) {
     bool ext = (lp >> 24) & 1;   /* extended key: the right-hand Ctrl/Alt, Keypad Enter */
     if (vk >= 'A' && vk <= 'Z') return (GemuKey)(vk - 'A' + 'a');
     if ((vk >= '0' && vk <= '9') || vk == VK_SPACE) return (GemuKey)vk;

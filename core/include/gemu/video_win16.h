@@ -11,6 +11,7 @@
 #define WINVER 0x030a
 #endif
 #include <windows.h>
+#include "gemu/keys.h"
 
 /* WinMain's arguments (src/main.c) */
 extern HINSTANCE gemu_win16_instance;
@@ -58,17 +59,4 @@ void gemu_video_win16_set_geometry(GemuVideoWin16 *v, int w, int h, int aspect_w
 /* The menu bar was attached or changed: give the picture back its size. */
 void gemu_video_win16_menu_changed(GemuVideoWin16 *v);
 
-/* Key codes (core/src/win16_keys.c): a printable key is the character it
- * types unshifted, any other GEMU_KEY_VK + its virtual key code, with
- * GEMU_KEY_EXT for the right-hand Ctrl and Alt and Keypad Enter.  Names are
- * SDL2's, as in GEMU, so a key name in a machine's action table or in
- * GEMU.INI means the same key in both.  0: no such key. */
-typedef uint16_t GemuKey;
-#define GEMU_KEY_VK   0x100
-#define GEMU_KEY_EXT  0x200
-
-GemuKey gemu_win16_key_from_name(const char *name);
-/* A key's name ("Z", "Return"), or ""; good until the next call. */
-const char *gemu_win16_key_name(GemuKey key);
-/* The key a WM_KEYDOWN / WM_KEYUP (wParam, lParam) is for. */
-GemuKey gemu_win16_key_from_vk(WPARAM vk, LPARAM lp);
+/* (key codes: gemu/keys.h) */

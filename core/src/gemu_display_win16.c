@@ -1,7 +1,7 @@
 /*
  * gemu_display_win16.c - GEMU's window on Windows 3.1, with a native menu
  * bar: GEMU's gemu_display_win32.c.  The window is video_win16.c, the menu
- * bar gemu_menubar_win16.c; keys are bound by SDL key names (win16_keys.c)
+ * bar gemu_menubar_win16.c; keys are bound by SDL key names (keys.c)
  * from the machine's action table and GEMU.INI.
  *
  * Alt or F10 puts focus on the menu bar, as in any Windows program, and so
@@ -56,7 +56,7 @@ static void build_bindings(W16Backend *b) {
     for (int i = 0; i < s->n_actions && b->n_bindings < W16_MAX_BINDINGS; i++) {
         char name[64];
         gemu_input_key(s, i, name, sizeof(name));
-        GemuKey kc = gemu_win16_key_from_name(name);
+        GemuKey kc = gemu_key_from_name(name);
         if (!kc) continue;
         b->bindings[b->n_bindings].key = kc;
         b->bindings[b->n_bindings].bit = s->actions[i].bit;
@@ -179,10 +179,10 @@ static bool on_message(void *ud, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRES
             SendMessage(hwnd, WM_SYSCOMMAND, SC_KEYMENU, 0L);
             return true;
         }
-        GemuKey kc = gemu_win16_key_from_vk(wp, lp);
+        GemuKey kc = gemu_key_from_vk(wp, lp);
         if (!kc) return false;
         /* with Alt held it's Windows': Alt+F, Alt+F4, Alt+Tab... */
-        if (down && msg == WM_SYSKEYDOWN && !key_bits(b, gemu_win16_key_from_vk(VK_MENU, 0)))
+        if (down && msg == WM_SYSKEYDOWN && !key_bits(b, gemu_key_from_vk(VK_MENU, 0)))
             return false;
         if (down && wp == VK_DELETE) gemu_display_push_raw(d, 0x7F);   /* (no WM_CHAR) */
         set_held(b, kc, down);
@@ -259,7 +259,7 @@ static uint32_t w16_do_poll(GemuDisplay *d) {
 
 static bool w16_do_is_key_held(GemuDisplay *d, const char *name) {
     W16Backend *b = d->backend;
-    GemuKey kc = gemu_win16_key_from_name(name);
+    GemuKey kc = gemu_key_from_name(name);
     return kc && in_list(b->held, b->n_held, kc);
 }
 

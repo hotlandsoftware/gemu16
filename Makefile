@@ -1,18 +1,22 @@
 # GEMU16: builds bin/GEMU.EXE, a 16-bit Windows 3.1 program, and its cores
 # (GCCHIP8.EXE, GCRCA.EXE, GCMOS.EXE), on Linux with Open Watcom v2 (AUR:
-# openwatcom-v2).
+# openwatcom-v2); and the same for MS-DOS, in bin/dos.
 #
-#   make                the launcher and the cores
+#   make                the launcher and the cores, Windows' and DOS's
+#   make dos            DOS's alone
 #   make check          the tests, 16-bit, in DOSBox-X (check-NAME: one of them;
 #                       check-kim1 in Windows 3.1, from $(WIN31)/WINDOWS)
 #   make install        copies it and the demos to $(DESTDIR) (default:
 #                       ~/dosbox-x/GEMU16, C:\GEMU16 in win31.conf)
+#   make install-dos    DOS's, and DOS32A.EXE, to $(DOSDESTDIR) (default:
+#                       ~/dosbox-x/GEMUDOS)
 
 WATCOM  ?= /opt/watcom
 OWBIN   := $(WATCOM)/binl64
 export WATCOM
 export PATH := $(OWBIN):$(PATH)
 DESTDIR ?= $(HOME)/dosbox-x/GEMU16
+DOSDESTDIR ?= $(HOME)/dosbox-x/GEMUDOS
 DOSBOX  ?= dosbox-x
 WIN31   ?= $(HOME)/dosbox-x
 
@@ -75,7 +79,7 @@ SHARED_SRCS := core/src/audio_out_win16.c core/src/state_pages.c hardware/romdb.
         core/src/memory.c core/src/menu.c core/src/monitor.c core/src/monitor_cmds.c \
         core/src/monitor_dev.c core/src/monitor_input.c core/src/monitor_symbols.c \
         core/src/monitor_win16.c core/src/screendump.c \
-        core/src/tcg.c core/src/tone_out_win16.c core/src/util.c core/src/video_win16.c core/src/win16_keys.c \
+        core/src/tcg.c core/src/tone_out_win16.c core/src/util.c core/src/video_win16.c core/src/keys.c \
         $(DEV_SRCS)
 SHARED_OBJS := $(SHARED_SRCS:%.c=build/%.obj)
 FAMILIES := chip8 rca mos
@@ -122,9 +126,9 @@ NES_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/nes_core.c $(MOS_SRCS) \
 NCART_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/nes_cart.c $(wildcard hardware/device/cart/*.c) \
                    core/src/memory.c $(DEV_SRCS))
 
-.PHONY: all check check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 check-atari400 check-nes check-nes_cart check-snes_pad install clean
+.PHONY: all dos install-dos check check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 check-atari400 check-nes check-nes_cart check-snes_pad install clean
 .DELETE_ON_ERROR:
-all: bin/GEMU.EXE $(CORES)
+all: bin/GEMU.EXE $(CORES) dos
 
 build/%.obj: %.c $(HDRS) Makefile
 	@mkdir -p $(dir $@)
@@ -344,6 +348,98 @@ install: all
 	mkdir -p $(DESTDIR)
 	cp bin/GEMU.EXE $(CORES) tests/data/chip8/DEMO.8O tests/data/chip8/BEEP.8O \
 	   tests/data/rca/VIPDEMO.BIN $(DESTDIR)/
+
+install-dos: dos
+	mkdir -p $(DOSDESTDIR)
+	cp bin/dos/GEMU.EXE $(DOS_CORES) bin/dos/DOS32A.EXE tests/data/chip8/DEMO.8O \
+	   tests/data/chip8/BEEP.8O tests/data/rca/VIPDEMO.BIN $(DOSDESTDIR)/
+
+# ── MS-DOS (bin/dos) ─────────────────────────────────────────────────────────
+# The same programs, the same sources but for the platform's (core/src/*_dos.c
+# for *_win16.c; GEMU_DOS defined):
+#   GEMU.EXE, GCCHIP8.EXE, GCRCA.EXE   16-bit, real mode, large model: any PC
+#                                      with a VGA (-0: an 8086 will do)
+#   GCMOS.EXE                          32-bit (more than 640 KB: DOS/32A, and
+#                                      DOS32A.EXE beside it), a 386; its
+#                                      front (src/stub386.c, 8086) says so on less
+DOS16_FLAGS := -zq -ml -0 -za99 -wx -we -wcd=303 -ox $(INCS) -bt=dos -dGEMU_DOS
+DOS32_FLAGS := -zq -mf -3r -za99 -wx -we -wcd=303 -ox $(INCS) -bt=dos -dGEMU_DOS \
+               -fi=core/include/gemu/flat.h
+DOS_PLATFORM := core/src/dos_hw.c core/src/dos_text.c core/src/dos_menu.c core/src/gemu_display_dos.c \
+                core/src/audio_out_dos.c core/src/tone_out_dos.c core/src/console_dos.c \
+                core/src/monitor_dos.c core/src/util_dos.c core/src/ini_dos.c
+WIN_PLATFORM := core/src/audio_out_win16.c core/src/console_win16.c core/src/gemu_display_win16.c \
+                core/src/gemu_menubar_win16.c core/src/input_dialog_win16.c core/src/list_dialog_win16.c \
+                core/src/monitor_win16.c core/src/tone_out_win16.c core/src/util.c core/src/video_win16.c
+DOS_SHARED_SRCS := $(filter-out $(WIN_PLATFORM),$(SHARED_SRCS)) $(DOS_PLATFORM)
+DOS_CORES := bin/dos/GCCHIP8.EXE bin/dos/GCRCA.EXE bin/dos/GCMOS.EXE
+
+dos: bin/dos/GEMU.EXE $(DOS_CORES) bin/dos/DOS32A.EXE
+
+build/d16/%.obj: %.c $(HDRS) Makefile
+	@mkdir -p $(dir $@)
+	INCLUDE='$(WATCOM)/h' $(OWBIN)/wcc $(DOS16_FLAGS) -fo=$@ $<
+build/d32/%.obj: %.c $(HDRS) Makefile
+	@mkdir -p $(dir $@)
+	INCLUDE='$(WATCOM)/h' $(OWBIN)/wcc386 $(DOS32_FLAGS) -fo=$@ $<
+build/d16/src/main_%.obj: src/main.c src/machines.inc $(HDRS) Makefile
+	@mkdir -p $(dir $@)
+	INCLUDE='$(WATCOM)/h' $(OWBIN)/wcc $(DOS16_FLAGS) -dHAVE_$(shell echo $* | tr a-z A-Z) -fo=$@ $<
+build/d32/src/main_%.obj: src/main.c src/machines.inc $(HDRS) Makefile
+	@mkdir -p $(dir $@)
+	INCLUDE='$(WATCOM)/h' $(OWBIN)/wcc386 $(DOS32_FLAGS) -dHAVE_$(shell echo $* | tr a-z A-Z) -fo=$@ $<
+build/d16/src/launcher.obj: src/machines.inc
+# 16-bit: as Windows' (above), the big tables and buffers out of DGROUP
+D16_FAR_OBJS := $(patsubst build/%,build/d16/%,$(MON_OBJS) $(CORE_ZC_OBJS) $(RCA_MACHINE_OBJS)) \
+                $(patsubst %.c,build/d16/%.obj,$(DOS_PLATFORM) core/src/monitor_dos.c)
+$(D16_FAR_OBJS): DOS16_FLAGS += -zc -zt=32
+
+build/d16/gemu16.lib: $(DOS_SHARED_SRCS:%.c=build/d16/%.obj)
+	rm -f $@
+	printf '+%s\n' $^ > build/d16/gemu16.lbc
+	$(OWBIN)/wlib -q -n $@ @build/d16/gemu16.lbc
+build/d32/gemu16.lib: $(DOS_SHARED_SRCS:%.c=build/d32/%.obj)
+	rm -f $@
+	printf '+%s\n' $^ > build/d32/gemu16.lbc
+	$(OWBIN)/wlib -q -n $@ @build/d32/gemu16.lbc
+
+# link16(EXE, name, objects): a real-mode DOS program
+define link16
+	@mkdir -p bin/dos
+	{ echo "system dos"; echo "name $(1)"; \
+	  echo "option quiet, map=build/d16/$(2).map, stack=16384"; \
+	  printf 'file %s\n' $(3); \
+	  echo "library build/d16/gemu16.lib"; } > build/d16/$(2).lnk
+	$(OWBIN)/wlink @build/d16/$(2).lnk
+endef
+
+bin/dos/GEMU.EXE: build/d16/src/launcher.obj build/d16/gemu16.lib
+	$(call link16,$@,GEMU,build/d16/src/launcher.obj)
+bin/dos/GCCHIP8.EXE: build/d16/src/main_chip8.obj $(CHIP8_FAM_SRCS:%.c=build/d16/%.obj) build/d16/gemu16.lib
+	$(call link16,$@,GCCHIP8,$(filter %.obj,$^))
+bin/dos/GCRCA.EXE: build/d16/src/main_rca.obj $(RCA_FAM_SRCS:%.c=build/d16/%.obj) build/d16/gemu16.lib
+	$(call link16,$@,GCRCA,$(filter %.obj,$^))
+
+# The 386 core's 8086 front: small model
+build/d16/STUB386.EXE: src/stub386.c Makefile
+	@mkdir -p build/d16
+	INCLUDE='$(WATCOM)/h' $(OWBIN)/wcc -zq -ms -0 -za99 -wx -we -os -bt=dos -fo=build/d16/stub386.obj $<
+	$(OWBIN)/wlink op q sys dos name $@ op stack=2048 file build/d16/stub386.obj
+
+bin/dos/GCMOS.EXE: build/d32/src/main_mos.obj $(MOS_FAM_SRCS:%.c=build/d32/%.obj) build/d32/gemu16.lib \
+                   build/d16/STUB386.EXE
+	@mkdir -p bin/dos
+	{ echo "format os2 le"; echo "name $@"; \
+	  echo "option quiet, map=build/d32/GCMOS.map, stack=65536"; \
+	  echo "option osname='DOS/32 Advanced DOS Extender (LE-style)', stub=build/d16/STUB386.EXE"; \
+	  echo "libpath $(WATCOM)/lib386/dos"; echo "libpath $(WATCOM)/lib386"; \
+	  printf 'file %s\n' $(filter %.obj,$^); \
+	  echo "library build/d32/gemu16.lib"; } > build/d32/GCMOS.lnk
+	$(OWBIN)/wlink @build/d32/GCMOS.lnk
+
+bin/dos/DOS32A.EXE: $(WATCOM)/binw/dos32a.exe
+	@mkdir -p bin/dos
+	cp $< $@
 
 clean:
 	rm -rf build bin

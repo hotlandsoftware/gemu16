@@ -12,21 +12,32 @@
  *
  * Cores are found beside GEMU.EXE, then on PATH.  (GEMU's launcher on Win32s
  * can't start one - it can't wait for it; Windows 3.1 itself can, WinExec,
- * and GEMU.EXE needn't wait: the core is on its own from there.)
+ * and GEMU.EXE needn't wait: the core is on its own from there.  In DOS
+ * the core takes GEMU.EXE's place, its memory too.)
  */
 #include "gemu/gemu.h"
 #include "gemu/args.h"
 #include "gemu/console.h"
 #include "gemu/util.h"
+#ifdef GEMU_DOS
+#include "gemu/dos.h"
+#include "dos_text.h"
+#include <io.h>
+#include <process.h>
+#else
 #include "gemu/video_win16.h"
 #include <commdlg.h>
+#endif
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 
+#ifndef GEMU_DOS
 HINSTANCE gemu_win16_instance, gemu_win16_previous;
 int       gemu_win16_show;
+#endif
 
 typedef struct { const char *name, *family, *desc; } LauncherMachine;
 
@@ -56,8 +67,12 @@ static char *try_in(const char *dir, size_t len, const char *name) {
     size_t at = len;
     if (len && dir[len - 1] != '\\' && dir[len - 1] != '/' && dir[len - 1] != ':') p[at++] = '\\';
     strcpy(p + at, name);
+#ifdef GEMU_DOS
+    if (access(p, 0) == 0) return p;
+#else
     OFSTRUCT of;
     if (OpenFile(p, &of, OF_EXIST) != HFILE_ERROR) return p;
+#endif
     free(p);
     return NULL;
 }
@@ -66,7 +81,12 @@ static char *try_in(const char *dir, size_t len, const char *name) {
 static char *core_path(const char *family) {
     char name[16], self[260];
     core_name(family, name, sizeof name);
+#ifdef GEMU_DOS
+    snprintf(self, sizeof self, "%s", gemu_dos_argv0);
+    int n = (int)strlen(self);
+#else
     int n = GetModuleFileName(gemu_win16_instance, self, sizeof self);
+#endif
     if (n > 0) {
         while (n > 0 && self[n - 1] != '\\' && self[n - 1] != ':') n--;
         char *p = try_in(self, (size_t)n, name);
@@ -154,6 +174,25 @@ static void usage(void) {
 
 /* ── Running a core ──────────────────────────────────────────────────────── */
 
+#ifdef GEMU_DOS
+static int split_command_line(const char *s, char *buf, char *argv[], int max);
+
+/* The core with args (the command line after the program's name, as
+ * typed), in GEMU.EXE's place: DOS frees GEMU.EXE's memory for it (a few
+ * hundred bytes stay), and its exit code is GEMU.EXE's.  Back here only
+ * if it couldn't be started. */
+static int run_core(const char *core, const char *args) {
+    static char *argv[GEMU_MAX_ARGS];
+    char *buf = malloc(strlen(args) + 2);
+    if (!buf) return 1;
+    split_command_line(args, buf, argv, GEMU_MAX_ARGS);
+    argv[0] = (char *)core;
+    execv(core, (const char *const *)argv);
+    gemu_err("gemu: can't run %s (%s)\n", core, strerror(errno));
+    free(buf);
+    return 1;
+}
+#else
 /* The core with args (the command line after the program's name, as
  * typed): started, and on its own from there. */
 static int run_core(const char *core, const char *args) {
@@ -171,12 +210,32 @@ static int run_core(const char *core, const char *args) {
     }
     return 0;
 }
+#endif
 
 /* ── No arguments ────────────────────────────────────────────────────────────
  * GEMU opens its Machine Manager then.  Here, started from Program Manager
  * or File Manager by a double click, it asks for a program: its
  * extension says which machine, or else the kind of files listed.  NULL:
  * cancelled. */
+#ifdef GEMU_DOS
+static const char *choose_program(char *path, size_t len) {
+    static const char *const kinds[] = { "CHIP-8 (.ch8, .8o)", "COSMAC VIP (.bin, .rom, .vip)" };
+    dos_init();
+    bool ok = dos_choose_file("GEMU - Open a program", path, len);
+    const char *machine = NULL;
+    if (ok) {
+        if (gemu_path_has_ext(path, ".ch8") || gemu_path_has_ext(path, ".8o")) machine = "chip8";
+        else if (gemu_path_has_ext(path, ".bin") || gemu_path_has_ext(path, ".rom") ||
+                 gemu_path_has_ext(path, ".vip")) machine = "vip";
+        else {
+            int k = dos_choose("GEMU - Open a program", "Which machine runs it?", kinds, 2, 0);
+            machine = k == 0 ? "chip8" : k == 1 ? "vip" : NULL;
+        }
+    }
+    dos_shutdown();
+    return machine;
+}
+#else
 static const char *choose_program(char *path, size_t len) {
     OPENFILENAME ofn;
     memset(&ofn, 0, sizeof(ofn));
@@ -194,6 +253,7 @@ static const char *choose_program(char *path, size_t len) {
         gemu_path_has_ext(path, ".vip")) return "vip";
     return ofn.nFilterIndex == 2 ? "vip" : "chip8";
 }
+#endif
 
 /* ── Entry point ─────────────────────────────────────────────────────────── */
 
@@ -275,6 +335,18 @@ static int launcher_main(const char *command_line) {
     return start_machine(machine, command_line);
 }
 
+#ifdef GEMU_DOS
+/* (DOS: the command line as typed, from the PSP) */
+int main(int argc, char *argv[]) {
+    static char tail[130];
+    (void)argc;
+    gemu_dos_argv0 = argv[0];
+    getcmd(tail);
+    int ret = launcher_main(tail);
+    gemu_console_show();
+    return ret;
+}
+#else
 int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command_line, int show) {
     gemu_win16_instance = instance;
     gemu_win16_previous = previous;
@@ -283,3 +355,4 @@ int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command_line, i
     gemu_console_show();
     return ret;
 }
+#endif

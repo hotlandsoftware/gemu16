@@ -9,14 +9,20 @@
 #include "gemu/console.h"
 #include "gemu/monitor.h"
 #include "gemu/util.h"
+#ifdef GEMU_DOS
+#include "gemu/dos.h"
+#else
 #include "gemu/video_win16.h"
+#endif
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef GEMU_DOS
 HINSTANCE gemu_win16_instance, gemu_win16_previous;
 int       gemu_win16_show;
+#endif
 
 #if defined(HAVE_CHIP8)
 #define CORE_NAME "GCCHIP8"
@@ -132,6 +138,17 @@ static int gemu_main(int argc, char *argv[]) {
     return 1;
 }
 
+#ifdef GEMU_DOS
+/* (DOS: the words as typed, the program's own path kept for GEMU.INI and
+ * the files beside it) */
+int main(int argc, char *argv[]) {
+    gemu_dos_argv0 = argv[0];
+    argv[0] = CORE_NAME;
+    int ret = gemu_main(argc, argv);
+    gemu_console_show();
+    return ret;
+}
+#else
 /* WinMain gets its command line in one piece, without the program's name:
  * split it at blanks, except inside double quotes. */
 static int split_command_line(const char *s, char *buf, char *argv[], int max) {
@@ -164,3 +181,4 @@ int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command_line, i
     gemu_console_show();
     return ret;
 }
+#endif

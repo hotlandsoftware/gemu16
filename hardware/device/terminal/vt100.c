@@ -8,8 +8,16 @@
  * scan lines, a diamond, a checkerboard, the control pictures as two small
  * letters, the math signs in the Symbol font and the rest from Windows'
  * own character set.
+ *
+ * (DOS: the terminal is a view, 80x25 text - its 24 lines and a title -
+ * after the monitor's, Ctrl+Alt+3 as QEMU's serial0; the colours the
+ * nearest of the text mode's 16, the special graphics set CP437's.)
  */
+#ifdef GEMU_DOS
+#include "gemu/dos.h"
+#else
 #include "gemu/video_win16.h"       /* first: windows.h's NULL, for its handles */
+#endif
 #include "terminal/vt100.h"
 #include "gemu/gemu_display.h"
 #include "gemu/console.h"
@@ -88,10 +96,15 @@ static const VtColor default_bg = {0x00, 0x00, 0x00, 0xFF};
 /* ── Main state struct ───────────────────────────────────────────────────── */
 
 struct Vt100State {
+#ifdef GEMU_DOS
+    DosView  view;
+    char     title[80];
+#else
     HWND     hwnd;
     HFONT    hfont, hsymbol, hsmall, old_font;  /* Courier New; Symbol for the math signs, a small one for the control pictures */
     HDC      memdc;               /* the picture, copied to the window */
     HBITMAP  bmp, old_bmp;
+#endif
     int      font_h;
 
     /* Screen buffers [line][col] (0-indexed) */
@@ -754,6 +767,7 @@ static void vt100_write(Vt100State *t, uint8_t ch) {
 }
 /* ── Rendering ───────────────────────────────────────────────────────────── */
 
+#ifndef GEMU_DOS
 /* What a cell shows: its colours (reverse applied), and the character to
  * draw - 0 for none (a space, or blinked off); *graphics if it's one of the
  * special graphics set's ('_'..'~'). */
@@ -769,7 +783,131 @@ static char cell_look(const Vt100State *t, int line, int col,
     *graphics = t->charset[line][col] == CS_GRAPHICS && ch >= '_' && ch <= '~';
     return ch;
 }
+#endif
 
+#ifdef GEMU_DOS
+/* ── The text screen (DOS) ───────────────────────────────────────────────── */
+
+/* The text mode's colour nearest c */
+static uint8_t text_colour(VtColor c) {
+    static const uint8_t cga[16][3] = {
+        {0,0,0}, {0,0,170}, {0,170,0}, {0,170,170}, {170,0,0}, {170,0,170}, {170,85,0}, {170,170,170},
+        {85,85,85}, {85,85,255}, {85,255,85}, {85,255,255}, {255,85,85}, {255,85,255}, {255,255,85}, {255,255,255},
+    };
+    int best = 0;
+    long best_d = 0x7FFFFFFFL;
+    for (int i = 0; i < 16; i++) {
+        long dr = (long)c.r - cga[i][0], dg = (long)c.g - cga[i][1], db = (long)c.b - cga[i][2];
+        long d = dr * dr + dg * dg + db * db;
+        if (d < best_d) { best_d = d; best = i; }
+    }
+    return (uint8_t)best;
+}
+
+/* The special graphics set ('_'..'~') in CP437 */
+static const uint8_t graphics_cp437[32] = {
+    ' ', 0x04, 0xB1, 0xF9, 0xF9, 0xF9, 0xF9, 0xF8, 0xF1, 0xF9, 0xF9, 0xD9, 0xBF, 0xDA, 0xC0, 0xC5,
+    0xC4, 0xC4, 0xC4, 0xC4, '_', 0xC3, 0xB4, 0xC1, 0xC2, 0xB3, 0xF3, 0xF2, 0xE3, '!', 0x9C, 0xFA,
+};
+
+static void vt100_render(Vt100State *t) {
+    if (dos_view_shown() != &t->view) return;
+    uint16_t DOSFAR *cells = dos_text_cells();
+    for (int l = 0; l < VT100_LINES; l++)
+        for (int c = 0; c < VT100_COLS; c++) {
+            if (!t->full_redraw && !t->dirty[l][c]) continue;
+            t->dirty[l][c] = false;
+            uint8_t st = t->style[l][c];
+            VtColor fg = t->fcolor[l][c], bg = t->bcolor[l][c];
+            if (st & VT_REVERSE) { VtColor tmp = fg; fg = bg; bg = tmp; }
+            uint8_t f = text_colour(fg), b = text_colour(bg) & 7;
+            if (st & VT_BOLD) f |= 8;
+            uint8_t ch = (uint8_t)t->text[l][c];
+            if (!ch) ch = ' ';
+            if (t->charset[l][c] == CS_GRAPHICS && ch >= '_' && ch <= '~') ch = graphics_cp437[ch - '_'];
+            else if (t->charset[l][c] == CS_UK && ch == '#') ch = 0x9C;
+            cells[l * DOS_COLS + c] = (uint16_t)((b << 4 | f) << 8 | ch);
+        }
+    if (t->full_redraw) {
+        for (int c = 0; c < DOS_COLS; c++) cells[VT100_LINES * DOS_COLS + c] = 0x7020;
+        for (int c = 0; t->title[c] && c < DOS_COLS - 1; c++)
+            cells[VT100_LINES * DOS_COLS + 1 + c] = (uint16_t)(0x7000 | (uint8_t)t->title[c]);
+    }
+    t->full_redraw = false;
+    if (t->cursor_visible) dos_text_cursor(t->cur_col < DOS_COLS ? t->cur_col : DOS_COLS - 1, t->cur_line);
+    else dos_text_cursor(-1, -1);
+}
+
+/* The keys SDL's window maps in GEMU's process_keydown(); the printable
+ * ones are the characters they type. */
+static void text_keydown(Vt100State *t, unsigned vk) {
+    bool ctrl = dos_key_held(VK_CONTROL) && !dos_key_held(VK_MENU);
+    switch (vk) {
+    case VK_UP:     key_push(t, 0x05); return;   /* Ctrl-E */
+    case VK_DOWN:   key_push(t, 0x18); return;   /* Ctrl-X */
+    case VK_RIGHT:  key_push(t, 0x04); return;   /* Ctrl-D */
+    case VK_LEFT:   key_push(t, 0x13); return;   /* Ctrl-S */
+    case VK_DELETE: key_push(t, 0x7F); return;
+    case VK_F1:     key_push_str(t, "\x1BOP"); return;
+    case VK_F2:     key_push_str(t, "\x1BOQ"); return;
+    case VK_F3:     key_push_str(t, "\x1BOR"); return;
+    case VK_F4:     key_push_str(t, "\x1BOS"); return;
+    case VK_HOME:   key_push(t, 0x01); return;   /* Ctrl-A */
+    case VK_END:    key_push_str(t, "\x1B[F"); return;
+    case VK_PRIOR:  key_push_str(t, "\x1B[5~"); return;
+    case VK_NEXT:   key_push_str(t, "\x1B[6~"); return;
+    case VK_INSERT: key_push_str(t, "\x1B[2~"); return;
+    case VK_ESCAPE: key_push(t, 0x1B); return;
+    case VK_BACK:   key_push(t, 0x08); return;
+    case VK_TAB:    key_push(t, 0x09); return;
+    case VK_RETURN: key_push(t, 0x0D); return;   /* and the keypad's Enter */
+    default: break;
+    }
+    if (!ctrl) return;
+    if (vk >= 'A' && vk <= 'Z') { key_push(t, (uint8_t)(vk - 'A' + 1)); return; }
+    switch (vk) {
+    case 0xDB: key_push(t, 0x1B); return;   /* [ */
+    case 0xDC: key_push(t, 0x1C); return;   /* \ */
+    case 0xDD: key_push(t, 0x1D); return;   /* ] */
+    case '6':  key_push(t, 0x1E); return;
+    case 0xBD: key_push(t, 0x1F); return;   /* - */
+    default: break;
+    }
+}
+
+static void view_show(DosView *v, int which) {
+    Vt100State *t = v->ud;
+    (void)which;
+    if (dos_mode() != 3) dos_set_mode(3);
+    t->full_redraw = true;
+    vt100_render(t);
+}
+
+static void view_key(DosView *v, const DosKeyEvent *ev) {
+    Vt100State *t = v->ud;
+    if (!ev->down) return;
+    text_keydown(t, ev->vk);
+    if (ev->ch >= 0x20 && ev->ch < 0x7F && !dos_key_held(VK_CONTROL)) key_push(t, ev->ch);
+}
+
+static bool gdi_create(Vt100State *t, const char *title) {
+    snprintf(t->title, sizeof t->title, "%s", title);
+    t->view.order = DOS_VIEW_TERMINAL;
+    t->view.n = 1;
+    t->view.show = view_show;
+    t->view.key = view_key;
+    t->view.ud = t;
+    dos_init();
+    dos_view_add(&t->view);
+    if (!dos_view_shown()) dos_view_show(&t->view, 0);
+    return true;
+}
+
+static void gdi_destroy(Vt100State *t) {
+    dos_view_remove(&t->view);
+}
+
+#else
 /* ── Drawing ─────────────────────────────────────────────────────────────── */
 
 static COLORREF colour(VtColor c) { return RGB(c.r, c.g, c.b); }
@@ -1069,11 +1207,16 @@ static void gdi_destroy(Vt100State *t) {
     if (t->hsmall) DeleteObject(t->hsmall);
 }
 
+#endif
+
 /* ── Public API ──────────────────────────────────────────────────────────── */
 
 static void vt100_poll(Vt100State *t) {
     if (!t) return;
 
+#ifdef GEMU_DOS
+    dos_pump();                   /* (the keys; the cursor blinks itself) */
+#else
     /* its messages, when nothing else has taken them yet (the display's
      * poll dispatches them to the window too) */
     MSG m;
@@ -1081,7 +1224,9 @@ static void vt100_poll(Vt100State *t) {
         TranslateMessage(&m);
         DispatchMessage(&m);
     }
+#endif
 
+#ifndef GEMU_DOS
     /* Cursor blink */
     uint32_t now = gemu_host_ms();
     if ((now - t->last_blink_ms) >= BLINK_MS) {
@@ -1089,6 +1234,7 @@ static void vt100_poll(Vt100State *t) {
         t->cursor_on     = !t->cursor_on;
         t->full_redraw   = true;
     }
+#endif
 
     vt100_render(t);
 }
@@ -1154,7 +1300,11 @@ Vt100State *vt100_create(GemuDisplayType dtype, const char *role) {
     /* Initial render */
     vt100_render(t);
 
+#ifdef GEMU_DOS
+    gemu_log("vt100: terminal created (Ctrl+Alt+3)\n");
+#else
     gemu_log("vt100: terminal window created (%dx%d)\n", WIN_W, WIN_H);
+#endif
     return t;
 }
 

@@ -13,7 +13,11 @@
 typedef struct { GemuDisplayType type; const char *name; const char *desc; } DispEntry;
 
 static const DispEntry display_table[] = {
+#ifdef GEMU_DOS
+    { GEMU_DISPLAY_WIN16, "vga", "The whole screen, VGA, with menus on F10 (the default)" },
+#else
     { GEMU_DISPLAY_WIN16, "win16", "Native Windows 3.1 window with menu bar (the default)" },
+#endif
 };
 #define N_DISPLAYS (int)(sizeof(display_table) / sizeof(display_table[0]))
 
@@ -244,6 +248,14 @@ bool gemu_args_parse(int argc, char **argv,
             out->no_shutdown = true;
         } else if (strcmp(a, "-monitor") == 0) {
             if (is_help(v)) {
+#ifdef GEMU_DOS
+                gemu_out("Monitor backends:\n"
+                         "  stdio   the monitor's screen, shown from the start\n"
+                         "  vc      the same\n"
+                         "  none    disable monitor\n"
+                         "Without -monitor, Ctrl+Alt+2 shows the monitor's screen, Ctrl+Alt+1\n"
+                         "the machine's (Ctrl+Alt+3 with two pictures, as the Atari 2600's).\n");
+#else
                 gemu_out("Monitor backends:\n"
                          "  stdio   the monitor window, open from the start (Windows 3.1\n"
                          "          programs have no console)\n"
@@ -251,6 +263,7 @@ bool gemu_args_parse(int argc, char **argv,
                          "  none    disable monitor\n"
                          "Without -monitor, Ctrl+Alt+2 opens the monitor window (Ctrl+Alt+3\n"
                          "with two pictures to choose from, as the Atari 2600's).\n");
+#endif
                 gemu_exit(0);
             }
             if (!gemu_monitor_set_default(v)) {
