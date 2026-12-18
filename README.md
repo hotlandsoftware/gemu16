@@ -2,7 +2,7 @@
 Base [GEMU](https://github.com/hotlandsoftware/gemu) source code for 16-bit operating systems and machines. Does not require Win32s.
 
 ## Building
-### Windows 3.1 Target
+### Windows 3.x Target
 #### Linux
 On Linux, with [Open Watcom v2](https://github.com/open-watcom/open-watcom-v2)
 in `/opt/watcom` (Arch: `yay -S openwatcom-v2`; elsewhere, set `WATCOM`):
@@ -21,7 +21,16 @@ it and then on PATH.  A core can be left out, or installed on its own; it also
 runs by itself, with the same command line.
 
 This should work on all variants of Windows 3.1, and on Windows 3.0 in standard
-or 386 enhanced mode.  Windows 3.0 without Multimedia Extensions has no
-MMSYSTEM.DLL or COMMDLG.DLL: there, the beeper machines (CHIP-8 and the
-like) sound through the PC speaker, the others are silent, and a list of
-files stands in for the Open dialog.
+or 386 enhanced mode. At least Windows 3.0 Multimedia Extensions is required for 
+sound.
+
+#### Windows 3.0 in real mode
+Real mode (`win /r`, and the only mode on an 8086 or 8088) has a build of its
+own, for the 8086 and with its code kept in memory:
+```
+make realmode           # bin/wr: GEMU.EXE, GCCHIP8.EXE, GCRCA.EXE
+make install-realmode   # to ~/dosbox-x/GEMUWR; WRDESTDIR=... for elsewhere
+```
+It has the launcher and the CHIP-8 core. GCMOS.EXE isn't built, being too
+large for 640K, and GCRCA.EXE doesn't yet fit either: it starts, but runs out
+of memory making the machine.

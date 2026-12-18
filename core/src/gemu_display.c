@@ -10,12 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-static char vm_name[64];
 static bool show_menubar = true;
 static bool frame_skip = true;
 
-void gemu_set_vm_name(const char *name) { snprintf(vm_name, sizeof(vm_name), "%s", name ? name : ""); }
-const char *gemu_vm_name(void) { return vm_name[0] ? vm_name : NULL; }
 void gemu_display_set_show_menubar(bool show) { show_menubar = show; }
 bool gemu_display_show_menubar(void) { return show_menubar; }
 
@@ -98,15 +95,6 @@ bool gemu_input_reset(const GemuInputSet *s) {
         ok &= gemu_input_set_key(s, i, key ? key : "");
     }
     return ok;
-}
-
-/* ── Window titles ───────────────────────────────────────────────────────── */
-
-void gemu_window_title(char *buf, size_t len, const char *role, bool paused) {
-    snprintf(buf, len, "GEMU%s%s%s%s%s%s",
-             vm_name[0] ? " (" : "", vm_name, vm_name[0] ? ")" : "",
-             role ? " - " : "", role ? role : "",
-             paused ? " [Paused]" : "");
 }
 
 GemuDisplay *gemu_display_create(GemuDisplayType type, const GemuDisplayConfig *cfg) {

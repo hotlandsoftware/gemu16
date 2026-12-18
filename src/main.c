@@ -174,6 +174,27 @@ int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command_line, i
     gemu_win16_instance = instance;
     gemu_win16_previous = previous;
     gemu_win16_show = show;
+#ifdef GEMU_REALMODE
+    /* Real mode moves a program's memory while it waits for a message; the
+       large model's far pointers into DGROUP (its statics, its stack) must
+       stay where they point. */
+    LockData(0);
+    /* ...and the C library's heap segments too: grown only where they are
+       (in protected mode a segment that moves keeps its selector, so the
+       library lets GlobalReAlloc move it; in real mode the library's far
+       pointers into it would be left at its old address) */
+    __win_realloc_flags = 0;
+    /* The launcher's WinExec() returns when this first yields: yield at once,
+       so that it ends, and gives back its memory, before the machine is
+       made (in 640 KB there isn't room for both). */
+    {
+        MSG msg;
+        for (int i = 0; i < 4; i++) {
+            while (PeekMessage(&msg, 0, 0, 0, PM_REMOVE)) DispatchMessage(&msg);
+            Yield();
+        }
+    }
+#endif
 
     char *buf = malloc(strlen(command_line) + 2);
     if (!buf) return 1;

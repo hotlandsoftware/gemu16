@@ -189,7 +189,9 @@ static HINSTANCE own_heap(void) {
         GlobalFree(h);
         return gemu_win16_instance;
     }
-    UnlockSegment(seg);
+#ifndef GEMU_REALMODE
+    UnlockSegment(seg);           /* (real mode would move it: the edit control keeps its address) */
+#endif
     return (HINSTANCE)seg;
 }
 

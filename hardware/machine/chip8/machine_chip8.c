@@ -64,7 +64,13 @@ struct Chip8Machine {
 static char *read_source(const char *path, char *errbuf, size_t ebsz) {
     FILE *fp = fopen(path, "r");
     if (!fp) { snprintf(errbuf, ebsz, "cannot open '%s'", path); return NULL; }
-    char *src = malloc(SRC_MAX);
+    /* (as big as the file, not SRC_MAX always: Windows 3.0's real mode has
+       little memory to spare) */
+    fseek(fp, 0, SEEK_END);
+    long size = ftell(fp);
+    rewind(fp);
+    unsigned room = size >= 0 && size < (long)SRC_MAX ? (unsigned)size + 1 : SRC_MAX;
+    char *src = malloc(room);
     if (!src) { fclose(fp); snprintf(errbuf, ebsz, "OOM"); return NULL; }
     unsigned n = 0;
     bool comment = false;
@@ -73,7 +79,7 @@ static char *read_source(const char *path, char *errbuf, size_t ebsz) {
         if (ch == '#') comment = true;
         if (ch == '\n') comment = false;
         if (comment) continue;
-        if (n + 1 >= SRC_MAX) {
+        if (n + 1 >= room) {
             snprintf(errbuf, ebsz, "'%s' is too long (60000 characters at most)", path);
             free(src); fclose(fp);
             return NULL;

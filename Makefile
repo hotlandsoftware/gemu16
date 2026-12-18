@@ -10,6 +10,9 @@
 #                       ~/dosbox-x/GEMU16, C:\GEMU16 in win31.conf)
 #   make install-dos    DOS's, and DOS32A.EXE, to $(DOSDESTDIR) (default:
 #                       ~/dosbox-x/GEMUDOS)
+#   make realmode       the Windows programs for Windows 3.0's real mode
+#                       (win /r) and 8086 PCs, in bin/wr; not part of all
+#   make install-realmode  those, to $(WRDESTDIR) (default: ~/dosbox-x/GEMUWR)
 
 WATCOM  ?= /opt/watcom
 OWBIN   := $(WATCOM)/binl64
@@ -17,6 +20,7 @@ export WATCOM
 export PATH := $(OWBIN):$(PATH)
 DESTDIR ?= $(HOME)/dosbox-x/GEMU16
 DOSDESTDIR ?= $(HOME)/dosbox-x/GEMUDOS
+WRDESTDIR ?= $(HOME)/dosbox-x/GEMUWR
 DOSBOX  ?= dosbox-x
 WIN31   ?= $(HOME)/dosbox-x
 
@@ -73,7 +77,7 @@ MOS_FAM_SRCS := src/mos_setup.c $(MOS_SRCS) $(OKI_SRCS) $(A2600_SRCS) $(A400_SRC
                 hardware/machine/mos/machine_5clown.c hardware/device/terminal/vt100.c
 DEV_SRCS := $(wildcard core/src/dev/*.c)
 SHARED_SRCS := core/src/audio_out_win16.c core/src/state_pages.c hardware/romdb.c core/src/sha256.c \
-        core/src/args.c core/src/drive.c core/src/beeper.c core/src/console_win16.c core/src/gemu_display.c \
+        core/src/args.c core/src/usage.c core/src/drive.c core/src/beeper.c core/src/console_win16.c core/src/terminal_win16.c core/src/gemu_display.c core/src/title.c \
         core/src/file_chooser.c core/src/win16_dll.c \
         core/src/gemu_display_menu.c core/src/gemu_display_win16.c \
         core/src/gemu_menubar_win16.c core/src/input_dialog_win16.c core/src/list_dialog_win16.c \
@@ -98,36 +102,36 @@ VIP_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/vip_core.c $(RCA_SRCS) cor
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 RCA_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/rca_core.c $(RCA_SRCS) core/src/state_pages.c core/src/beeper.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
-MOS_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/mos_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c core/src/sha256.c hardware/romdb.c \
+MOS_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/mos_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c core/src/usage.c core/src/sha256.c hardware/romdb.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
-GEN_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/mosgen_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c \
+GEN_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/mosgen_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c core/src/usage.c \
                  core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 MF_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/magicfly_core.c $(MOS_SRCS) core/src/state_pages.c \
-                core/src/args.c core/src/drive.c core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
+                core/src/args.c core/src/usage.c core/src/drive.c core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 # (Windows programs: GEMU.EXE's objects, and the test)
 FC_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/fiveclown_core.c $(MOS_SRCS) \
                 hardware/device/audio/okim6295_state.c core/src/state_pages.c \
-                core/src/args.c core/src/drive.c core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
-KIM_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/kim1_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
+                core/src/args.c core/src/usage.c core/src/drive.c core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
+KIM_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/kim1_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c core/src/usage.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 A26_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/atari2600_core.c $(MOS_SRCS) \
                  $(filter-out %/tia_sound.c,$(A2600_SRCS)) hardware/device/audio/tia_sound.c \
-                 core/src/state_pages.c core/src/args.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
+                 core/src/state_pages.c core/src/args.c core/src/usage.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 
 A4_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/atari400_core.c $(MOS_SRCS) $(A400_SRCS) \
-                core/src/state_pages.c core/src/args.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
+                core/src/state_pages.c core/src/args.c core/src/usage.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
                 core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 
 NES_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/nes_core.c $(MOS_SRCS) \
                  $(filter-out %/machine_nes.c %/nes_frontend.c,$(NES_SRCS)) \
-                 core/src/state_pages.c core/src/args.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
+                 core/src/state_pages.c core/src/args.c core/src/usage.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 
 NCART_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/nes_cart.c $(wildcard hardware/device/cart/*.c) \
                    core/src/memory.c $(DEV_SRCS))
 
-.PHONY: all dos install-dos check check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 check-atari400 check-nes check-nes_cart check-snes_pad install clean
+.PHONY: all dos realmode install-dos install-realmode check check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 check-atari400 check-nes check-nes_cart check-snes_pad install clean
 .DELETE_ON_ERROR:
 all: bin/GEMU.EXE $(CORES) dos
 
@@ -141,7 +145,7 @@ MON_OBJS := $(patsubst %,build/core/src/%.obj,monitor monitor_cmds monitor_dev m
                                               monitor_symbols monitor_win16 screendump drive)
 $(MON_OBJS): WINFLAGS += -zc -zt=32
 # ... the help, the setups' tables and the menus' strings (into the code)
-CORE_ZC_OBJS := $(patsubst %,build/%.obj,core/src/args src/main_chip8 src/main_rca src/main_mos \
+CORE_ZC_OBJS := $(patsubst %,build/%.obj,core/src/args core/src/usage src/main_chip8 src/main_rca src/main_mos \
                 src/launcher src/chip8_setup src/rca_setup \
                 core/src/gemu_display core/src/gemu_display_menu core/src/gemu_display_win16 \
                 core/src/gemu_menubar_win16 core/src/input_dialog_win16 core/src/list_dialog_win16 \
@@ -357,6 +361,58 @@ install-dos: dos
 	cp bin/dos/GEMU.EXE $(DOS_CORES) bin/dos/DOS32A.EXE tests/data/chip8/DEMO.8O \
 	   tests/data/chip8/BEEP.8O tests/data/rca/VIPDEMO.BIN $(DOSDESTDIR)/
 
+# ── Windows 3.0 real mode (bin/wr) ───────────────────────────────────────────
+# The Windows programs again, for win /r: 8086 code (-0: real mode is what
+# Windows 3.0 runs in on an 8088 or 8086), GEMU_REALMODE defined, and not
+# marked protected mode only (no wrc -t).  The same objects' flags as
+# Windows' (above): build/wr/X.obj gets what build/X.obj does.
+WR_FLAGS := $(subst -2 ,-0 ,$(CFLAGS)) -bt=windows -zWs -dGEMU_REALMODE
+wr = $(patsubst build/%,build/wr/%,$(1))
+$(call wr,$(MON_OBJS) $(RCA_MACHINE_OBJS)): WR_FLAGS += -zc -zt=32
+$(call wr,$(CORE_ZC_OBJS)): WR_FLAGS += -zc
+# (no GCMOS: see link_wr)
+WR_CORES := bin/wr/GCCHIP8.EXE bin/wr/GCRCA.EXE
+realmode: bin/wr/GEMU.EXE $(WR_CORES)
+
+build/wr/%.obj: %.c $(HDRS) Makefile
+	@mkdir -p $(dir $@)
+	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(WR_FLAGS) -fo=$@ $<
+build/wr/src/main_%.obj: src/main.c src/machines.inc $(HDRS) Makefile
+	@mkdir -p $(dir $@)
+	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(WR_FLAGS) -dHAVE_$(shell echo $* | tr a-z A-Z) -fo=$@ $<
+build/wr/src/launcher.obj: src/machines.inc
+build/wr/gemu16.lib: $(SHARED_SRCS:%.c=build/wr/%.obj)
+	rm -f $@
+	printf '+%s\n' $^ > build/wr/gemu16.lbc
+	$(OWBIN)/wlib -q -n $@ @build/wr/gemu16.lbc
+# link_wr(EXE, module name, description, objects): link's, without -t.  The
+# code stays fixed, as wlink makes it: real mode would move a moveable code
+# segment, or discard and reload one, but nothing updates the far pointers
+# to its functions kept in data (devices', callbacks, the C library's own),
+# nor to -zc's strings in it.  So GCMOS, 520 KB of code, isn't built: it
+# can't fit in real mode's 640 KB.  The others do.
+define link_wr
+	@mkdir -p bin/wr
+	{ echo "system windows"; echo "name $(1)"; \
+	  echo "option quiet, map=build/wr/$(2).map, modname=$(2)"; \
+	  echo "option description '$(3)'"; \
+	  echo "option stack=16384, heapsize=4096"; \
+	  printf 'file %s\n' $(4); \
+	  echo "library build/wr/gemu16.lib"; } > build/wr/$(2).lnk
+	$(OWBIN)/wlink @build/wr/$(2).lnk
+	$(OWBIN)/wrc -q -bt=windows -s0 -30 build/gemu16.res $(1)
+endef
+bin/wr/GEMU.EXE: build/wr/src/launcher.obj build/wr/gemu16.lib build/gemu16.res
+	$(call link_wr,$@,GEMU,GEMU - Generic EMUlator,build/wr/src/launcher.obj)
+bin/wr/GCCHIP8.EXE: build/wr/src/main_chip8.obj $(CHIP8_FAM_SRCS:%.c=build/wr/%.obj) build/wr/gemu16.lib build/gemu16.res
+	$(call link_wr,$@,GCCHIP8,GEMU core: CHIP-8,$(filter %.obj,$^))
+bin/wr/GCRCA.EXE: build/wr/src/main_rca.obj $(RCA_FAM_SRCS:%.c=build/wr/%.obj) build/wr/gemu16.lib build/gemu16.res
+	$(call link_wr,$@,GCRCA,GEMU core: RCA COSMAC,$(filter %.obj,$^))
+install-realmode: realmode
+	mkdir -p $(WRDESTDIR)
+	cp bin/wr/GEMU.EXE $(WR_CORES) tests/data/chip8/DEMO.8O tests/data/chip8/BEEP.8O \
+	   tests/data/rca/VIPDEMO.BIN $(WRDESTDIR)/
+
 # ── MS-DOS (bin/dos) ─────────────────────────────────────────────────────────
 # The same programs, the same sources but for the platform's (core/src/*_dos.c
 # for *_win16.c; GEMU_DOS defined):
@@ -371,7 +427,7 @@ DOS32_FLAGS := -zq -mf -3r -za99 -wx -we -wcd=303 -ox $(INCS) -bt=dos -dGEMU_DOS
 DOS_PLATFORM := core/src/dos_hw.c core/src/dos_text.c core/src/dos_menu.c core/src/dos_gfx.c core/src/gemu_display_dos.c \
                 core/src/audio_out_dos.c core/src/tone_out_dos.c core/src/console_dos.c \
                 core/src/monitor_dos.c core/src/util_dos.c core/src/ini_dos.c
-WIN_PLATFORM := core/src/audio_out_win16.c core/src/console_win16.c core/src/gemu_display_win16.c \
+WIN_PLATFORM := core/src/audio_out_win16.c core/src/console_win16.c core/src/terminal_win16.c core/src/gemu_display_win16.c \
                 core/src/gemu_menubar_win16.c core/src/input_dialog_win16.c core/src/list_dialog_win16.c \
                 core/src/monitor_win16.c core/src/tone_out_win16.c core/src/util.c core/src/video_win16.c \
                 core/src/win16_dll.c

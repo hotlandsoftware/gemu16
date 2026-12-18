@@ -351,6 +351,17 @@ int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command_line, i
     gemu_win16_instance = instance;
     gemu_win16_previous = previous;
     gemu_win16_show = show;
+#ifdef GEMU_REALMODE
+    /* Real mode moves a program's memory while it waits for a message; the
+       large model's far pointers into DGROUP (its statics, its stack) must
+       stay where they point. */
+    LockData(0);
+    /* ...and the C library's heap segments too: grown only where they are
+       (in protected mode a segment that moves keeps its selector, so the
+       library lets GlobalReAlloc move it; in real mode the library's far
+       pointers into it would be left at its old address) */
+    __win_realloc_flags = 0;
+#endif
     int ret = launcher_main(command_line);
     gemu_console_show();
     return ret;

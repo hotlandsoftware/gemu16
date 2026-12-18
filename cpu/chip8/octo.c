@@ -61,10 +61,12 @@ typedef struct {
     int      pc;
     int      rom_max;
 
-    OLabel  labels[MAX_LABELS]; int nlabels;
+    /* (GEMU16: labels and fwds grow as they're needed, to the same MAX_s -
+       Windows 3.0's real mode has little memory to spare) */
+    OLabel *labels; int nlabels, labels_cap;
     OAlias  alias [MAX_ALIAS];  int nalias;
     OConst  consts[MAX_CONST];  int nconsts;
-    OFwd    fwds  [MAX_FWD];    int nfwds;
+    OFwd   *fwds;   int nfwds, fwds_cap;
     OMacro  macros[MAX_MACROS]; int nmacros;
 
     OIfFr   if_stack  [STACK_SZ]; int if_sp;
@@ -103,7 +105,11 @@ static const char *add_str(OAsm *a, const char *s, size_t len)
 
 static const char **tokenize(OAsm *a, const char *src, int *out_n)
 {
-    const char **toks = malloc(MAX_TOKS * sizeof(char *));
+    /* (a word is a character at least: room for the source's, not MAX_TOKS
+       always - Windows 3.0's real mode has little memory to spare) */
+    size_t len = strlen(src);
+    size_t room = len < MAX_TOKS ? len + 1 : MAX_TOKS;
+    const char **toks = malloc(room * sizeof(char *));
     if (!toks) { ERR(a, "OOM"); return NULL; }
     int n = 0;
     const char *p = src;
@@ -229,6 +235,20 @@ static int parse_val(OAsm *a, const char *tok)
 
 /* ── label helpers ───────────────────────────────────────────────────────── */
 
+/* Room in *arr (of *cap elements of size elem, max at most) for one more
+   than n: false, with the error, when there's no memory for it. */
+static bool room_for(OAsm *a, void **arr, int *cap, int n, size_t elem, int max)
+{
+    if (n < *cap) return true;
+    int want = *cap ? *cap * 2 : 64;
+    if (want > max) want = max;
+    void *p = realloc(*arr, (size_t)want * elem);
+    if (!p) { ERR(a, "OOM"); return false; }
+    *arr = p;
+    *cap = want;
+    return true;
+}
+
 static void define_label(OAsm *a, const char *name)
 {
     if (a->nlabels >= MAX_LABELS) { ERR(a, "too many labels"); return; }
@@ -236,6 +256,7 @@ static void define_label(OAsm *a, const char *name)
         if (strcmp(a->labels[i].name, name) == 0) {
             a->labels[i].addr = a->pc; return;
         }
+    if (!room_for(a, (void **)&a->labels, &a->labels_cap, a->nlabels, sizeof(OLabel), MAX_LABELS)) return;
     a->labels[a->nlabels].name = name;
     a->labels[a->nlabels++].addr = a->pc;
 }
@@ -258,6 +279,7 @@ static void emit_addr_op(OAsm *a, uint8_t hi_nibble, const char *name)
     }
     /* forward reference */
     if (a->nfwds >= MAX_FWD) { ERR(a, "too many forward refs"); return; }
+    if (!room_for(a, (void **)&a->fwds, &a->fwds_cap, a->nfwds, sizeof(OFwd), MAX_FWD)) return;
     OFwd *f = &a->fwds[a->nfwds++];
     f->name = name;
     f->off = a->pc - OCTO_ROM_BASE;
@@ -835,6 +857,8 @@ int octo_compile(const char *source, uint8_t *out, int out_max,
 
     /* cleanup */
     free(a->toks);
+    free(a->labels);
+    free(a->fwds);
     while (a->ndepth > 0) free(a->saves[--a->ndepth].toks);   /* stopped inside a macro */
     for (int i = 0; i < a->nmacros; i++)
         free(a->macros[i].body);

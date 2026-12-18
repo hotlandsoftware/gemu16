@@ -160,16 +160,41 @@ UINT WINAPI waveOutReset(HWAVEOUT wo) {
     return p ? p(wo) : MMSYSERR_NODRIVER;
 }
 
-/* ── The PC speaker: SOUND.DRV ───────────────────────────────────────────── */
+/* ── The PC speaker ──────────────────────────────────────────────────────────
+ * SOUND.DRV's, opened (so no other program has it) - and in 386 enhanced
+ * mode played through it too.  In standard and real mode its notes, as
+ * measured, last nearly 3 times as long as in 386 enhanced mode and stop
+ * up to a second after StopSound: there the speaker is played directly, as
+ * the DOS programs do (tone_out_dos.c), the PIT's counter 2 making the
+ * square wave, and a timer ending it - only 386 enhanced mode keeps the
+ * ports for itself. */
 
 typedef int (WINAPI *SndVoid)(void);
 typedef int (WINAPI *SndVoice)(int voice, DWORD freq, int duration);
 static SndVoid  snd_open, snd_close, snd_start, snd_stop;
 static SndVoice snd_voice;
-static bool     snd_opened;
+static bool     snd_opened, spk_direct;
+static UINT     spk_timer;
+
+static void spk_off(void) {
+    if (spk_timer) { KillTimer(0, spk_timer); spk_timer = 0; }
+    outp(0x61, inp(0x61) & 0xFC);
+}
+
+void CALLBACK __export gemu_win16_speaker_timer(HWND hwnd, UINT msg, UINT id, DWORD now) {
+    (void)hwnd; (void)msg; (void)id; (void)now;
+    spk_off();
+}
 
 bool gemu_win16_speaker_open(void) {
     if (snd_opened) return true;
+    spk_direct = !(GetWinFlags() & WF_ENHANCED);
+    if (spk_direct) {
+        /* (not SOUND.DRV's OpenSound() even: it sets the PIT's counter 0
+           going faster, for its notes, and that's GEMU's clock here) */
+        snd_opened = true;
+        return true;
+    }
     HINSTANCE h = GetModuleHandle("SOUND");     /* loaded with Windows */
     if (!h) return false;
     snd_open  = (SndVoid)GetProcAddress(h, "OPENSOUND");
@@ -184,6 +209,17 @@ bool gemu_win16_speaker_open(void) {
 
 void gemu_win16_speaker_play(unsigned hz, unsigned ms) {
     if (!snd_opened) return;
+    if (spk_direct) {
+        unsigned divisor = hz < 19 ? 0xFFFFu : (unsigned)(1193182uL / hz);
+        if (spk_timer) KillTimer(0, spk_timer);
+        spk_timer = SetTimer(0, 0, ms ? ms : 1, (TIMERPROC)gemu_win16_speaker_timer);
+        if (!spk_timer) { spk_off(); return; }  /* (no timer to end it: no note) */
+        outp(0x43, 0xB6);                       /* counter 2, square wave */
+        outp(0x42, divisor & 0xFF);
+        outp(0x42, divisor >> 8);
+        outp(0x61, inp(0x61) | 3);              /* the speaker on, from the counter */
+        return;
+    }
     snd_stop();                                 /* (empties the queue) */
     /* the frequency in its high word; the length in 192ths of a quarter note
      * at the default 120 a minute: 2.6 ms (measured on Windows 3.0) */
@@ -193,13 +229,15 @@ void gemu_win16_speaker_play(unsigned hz, unsigned ms) {
 }
 
 void gemu_win16_speaker_stop(void) {
-    if (snd_opened) snd_stop();
+    if (!snd_opened) return;
+    if (spk_direct) spk_off();
+    else snd_stop();
 }
 
 void gemu_win16_speaker_close(void) {
     if (!snd_opened) return;
-    snd_stop();
-    snd_close();
+    gemu_win16_speaker_stop();
+    if (!spk_direct) snd_close();
     snd_opened = false;
 }
 
