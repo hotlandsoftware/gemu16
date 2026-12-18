@@ -10,20 +10,28 @@
 #include <string.h>
 
 enum { ID_LIST = 100 };          /* the accept button is IDOK, Cancel IDCANCEL */
+/* (the line dialog's edit control has ID_LIST too) */
 
 #define CLASS_NAME "GemuListWindow"
 #define COLUMNS 46               /* the list's, in characters */
 #define ROWS    6
 
 typedef struct {
-    HWND hwnd, list;
-    int  picked;
-    bool done;
+    HWND   hwnd, list;               /* the list, or the line's edit control */
+    int    picked;
+    bool   done;
+    char  *line;                     /* the line dialog: its text, and room */
+    size_t line_len;
 } ListDialog;
 
 static void finish(ListDialog *d, bool take) {
-    d->picked = take ? (int)SendMessage(d->list, LB_GETCURSEL, 0, 0L) : -1;
-    if (d->picked < 0) d->picked = -1;          /* LB_ERR: none */
+    if (d->line) {
+        if (take) GetWindowText(d->list, d->line, (int)d->line_len);
+        d->picked = take ? 0 : -1;
+    } else {
+        d->picked = take ? (int)SendMessage(d->list, LB_GETCURSEL, 0, 0L) : -1;
+        if (d->picked < 0) d->picked = -1;      /* LB_ERR: none */
+    }
     d->done = true;
 }
 
@@ -56,8 +64,9 @@ static HWND control(HWND parent, const char *cls, const char *text, DWORD style,
                         parent, (HMENU)id, gemu_win16_instance, NULL);
 }
 
-int gemu_list_dialog_win16(HWND owner, const char *title, const char *prompt,
-                           const char *accept, const char *const *items, int n, int sel) {
+/* The list (items), or a line to type (line) */
+static int run(HWND owner, const char *title, const char *prompt, const char *accept,
+               const char *const *items, int n, int sel, char *line, size_t line_len) {
     static bool registered;
     if (!registered) {
         WNDCLASS wc;
@@ -74,12 +83,16 @@ int gemu_list_dialog_win16(HWND owner, const char *title, const char *prompt,
     }
 
     char full[160], button[48];
-    gemu_window_title(full, sizeof(full), title, false);
+    /* A title that is already a whole window title (the Open dialog's,
+       standing in for COMMDLG) is used as it is. */
+    if (strncmp(title, "GEMU", 4) == 0) snprintf(full, sizeof(full), "%s", title);
+    else gemu_window_title(full, sizeof(full), title, false);
     snprintf(button, sizeof(button), "&%s", accept);
 
     int cw = LOWORD(GetDialogBaseUnits()), ch = HIWORD(GetDialogBaseUnits());
     int m = cw, bw = 11 * cw, bh = ch * 7 / 4, w = COLUMNS * cw + 2 * m;
-    int list_y = m + ch + 4, list_h = ROWS * ch + 2, buttons_y = list_y + list_h + m;
+    int list_y = m + ch + 4, list_h = line ? ch * 3 / 2 : ROWS * ch + 2;
+    int buttons_y = list_y + list_h + m;
     int h = buttons_y + bh + m;
 
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
@@ -87,7 +100,8 @@ int gemu_list_dialog_win16(HWND owner, const char *title, const char *prompt,
     SetRect(&r, 0, 0, w, h);
     AdjustWindowRectEx(&r, style, FALSE, WS_EX_DLGMODALFRAME);
     int ww = r.right - r.left, wh = r.bottom - r.top;
-    GetWindowRect(owner, &o);                   /* over the middle of the main window */
+    if (owner) GetWindowRect(owner, &o);        /* over the middle of the main window */
+    else SetRect(&o, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
     int x = o.left + (o.right - o.left - ww) / 2, y = o.top + (o.bottom - o.top - wh) / 2;
     if (x + ww > GetSystemMetrics(SM_CXSCREEN)) x = GetSystemMetrics(SM_CXSCREEN) - ww;
     if (y + wh > GetSystemMetrics(SM_CYSCREEN)) y = GetSystemMetrics(SM_CYSCREEN) - wh;
@@ -101,18 +115,27 @@ int gemu_list_dialog_win16(HWND owner, const char *title, const char *prompt,
                             x, y, ww, wh, owner, 0, gemu_win16_instance, NULL);
     if (!d.hwnd) return -1;
     control(d.hwnd, "STATIC", prompt, SS_LEFT | SS_NOPREFIX, m, m, w - 2 * m, ch, -1);
-    d.list = control(d.hwnd, "LISTBOX", "", WS_TABSTOP | WS_BORDER | WS_VSCROLL | LBS_NOTIFY,
-                     m, list_y, w - 2 * m, list_h, ID_LIST);
+    d.line = line;
+    d.line_len = line_len;
+    d.list = line ? control(d.hwnd, "EDIT", line, WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
+                            m, list_y, w - 2 * m, list_h, ID_LIST)
+                  : control(d.hwnd, "LISTBOX", "", WS_TABSTOP | WS_BORDER | WS_VSCROLL | LBS_NOTIFY,
+                            m, list_y, w - 2 * m, list_h, ID_LIST);
     control(d.hwnd, "BUTTON", button, WS_TABSTOP | BS_DEFPUSHBUTTON,
             w - 2 * (m + bw), buttons_y, bw, bh, IDOK);
     control(d.hwnd, "BUTTON", "Cancel", WS_TABSTOP | BS_PUSHBUTTON,
             w - m - bw, buttons_y, bw, bh, IDCANCEL);
     if (!d.list) { DestroyWindow(d.hwnd); return -1; }
-    for (int i = 0; i < n; i++) SendMessage(d.list, LB_ADDSTRING, 0, (LPARAM)(LPSTR)items[i]);
-    SendMessage(d.list, LB_SETCURSEL, sel, 0L);
+    if (line) {
+        SendMessage(d.list, EM_LIMITTEXT, (WPARAM)(line_len - 1), 0L);
+        SendMessage(d.list, EM_SETSEL, 0, MAKELPARAM(0, -1));
+    } else {
+        for (int i = 0; i < n; i++) SendMessage(d.list, LB_ADDSTRING, 0, (LPARAM)(LPSTR)items[i]);
+        SendMessage(d.list, LB_SETCURSEL, sel, 0L);
+    }
     SetWindowLong(d.hwnd, 0, (LONG)&d);
 
-    EnableWindow(owner, FALSE);
+    if (owner) EnableWindow(owner, FALSE);
     ShowWindow(d.hwnd, SW_SHOW);
     SetFocus(d.list);
 
@@ -125,10 +148,20 @@ int gemu_list_dialog_win16(HWND owner, const char *title, const char *prompt,
         DispatchMessage(&msg);
     }
 
-    EnableWindow(owner, TRUE);                  /* before it goes, or another program comes up */
+    if (owner) EnableWindow(owner, TRUE);       /* before it goes, or another program comes up */
     SetWindowLong(d.hwnd, 0, 0L);
     DestroyWindow(d.hwnd);
-    SetFocus(owner);
+    if (owner) SetFocus(owner);
     if (quit) PostQuitMessage((int)msg.wParam);
     return quit ? -1 : d.picked;
+}
+
+int gemu_list_dialog_win16(HWND owner, const char *title, const char *prompt,
+                           const char *accept, const char *const *items, int n, int sel) {
+    return run(owner, title, prompt, accept, items, n, sel, NULL, 0);
+}
+
+bool gemu_line_dialog_win16(HWND owner, const char *title, const char *prompt,
+                            char *buf, size_t len) {
+    return len > 1 && run(owner, title, prompt, "OK", NULL, 0, 0, buf, len) == 0;
 }

@@ -74,6 +74,7 @@ MOS_FAM_SRCS := src/mos_setup.c $(MOS_SRCS) $(OKI_SRCS) $(A2600_SRCS) $(A400_SRC
 DEV_SRCS := $(wildcard core/src/dev/*.c)
 SHARED_SRCS := core/src/audio_out_win16.c core/src/state_pages.c hardware/romdb.c core/src/sha256.c \
         core/src/args.c core/src/drive.c core/src/beeper.c core/src/console_win16.c core/src/gemu_display.c \
+        core/src/file_chooser.c core/src/win16_dll.c \
         core/src/gemu_display_menu.c core/src/gemu_display_win16.c \
         core/src/gemu_menubar_win16.c core/src/input_dialog_win16.c core/src/list_dialog_win16.c \
         core/src/memory.c core/src/menu.c core/src/monitor.c core/src/monitor_cmds.c \
@@ -225,10 +226,12 @@ define link
 	  echo "option description '$(3)'"; \
 	  echo "option stack=16384, heapsize=4096"; \
 	  printf 'file %s\n' $(4); \
-	  echo "library build/gemu16.lib, mmsystem, commdlg"; } > build/$(2).lnk
+	  echo "library build/gemu16.lib"; } > build/$(2).lnk
 	$(OWBIN)/wlink @build/$(2).lnk
-	@# -s0: no fastload section, the code is too big for one
-	$(OWBIN)/wrc -q -bt=windows -s0 build/gemu16.res $(1)
+	@# -s0: no fastload section, the code is too big for one; -30: runs on
+	@# Windows 3.0 (3.1 programs it refuses); -t: protected mode only (3.0's
+	@# real mode, win /r, can't run it: it says so instead)
+	$(OWBIN)/wrc -q -bt=windows -s0 -30 -t build/gemu16.res $(1)
 endef
 
 bin/GEMU.EXE: build/src/launcher.obj build/gemu16.lib build/gemu16.res
@@ -370,7 +373,8 @@ DOS_PLATFORM := core/src/dos_hw.c core/src/dos_text.c core/src/dos_menu.c core/s
                 core/src/monitor_dos.c core/src/util_dos.c core/src/ini_dos.c
 WIN_PLATFORM := core/src/audio_out_win16.c core/src/console_win16.c core/src/gemu_display_win16.c \
                 core/src/gemu_menubar_win16.c core/src/input_dialog_win16.c core/src/list_dialog_win16.c \
-                core/src/monitor_win16.c core/src/tone_out_win16.c core/src/util.c core/src/video_win16.c
+                core/src/monitor_win16.c core/src/tone_out_win16.c core/src/util.c core/src/video_win16.c \
+                core/src/win16_dll.c
 DOS_SHARED_SRCS := $(filter-out $(WIN_PLATFORM),$(SHARED_SRCS)) $(DOS_PLATFORM)
 DOS_CORES := bin/dos/GCCHIP8.EXE bin/dos/GCRCA.EXE bin/dos/GCMOS.EXE
 

@@ -1,7 +1,10 @@
-/* The tone on waveOut, Windows 3.1's: see gemu/tone_out.h. */
+/* The tone on waveOut, Windows 3.1's: see gemu/tone_out.h.  Without
+ * MMSYSTEM (Windows 3.0 without its Multimedia Extensions), on the PC
+ * speaker: SOUND.DRV's voice (win16_dll.c). */
 #include "gemu/tone_out.h"
 #include "gemu/console.h"
 #include "gemu/util.h"
+#include "win16_dll.h"
 #include <windows.h>
 #include <mmsystem.h>
 #include <stdbool.h>
@@ -32,6 +35,8 @@ struct GemuToneOut {
     bool        on;
     bool        hold;             /* on for longer than it was to be */
     uint32_t    end_ms;           /* when it was to end */
+    bool        speaker;          /* SOUND.DRV's, not waveOut */
+    unsigned    hz;
 };
 
 static unsigned ms_to_samples(const GemuToneOut *t, unsigned ms) {
@@ -63,6 +68,17 @@ GemuToneOut *gemu_tone_open(const char *who, unsigned hz) {
     GemuToneOut *t = calloc(1, sizeof(*t));
     if (!t) return NULL;
     t->period = (RATE + hz / 2) / hz;
+    t->hz = hz;
+    if (!gemu_win16_has_mmsystem()) {
+        if (!gemu_win16_speaker_open()) {
+            gemu_log("%s: no audio output (no MMSYSTEM, and the speaker is in use)\n", who);
+            free(t);
+            return NULL;
+        }
+        t->speaker = true;
+        gemu_log("%s: audio output opened (the PC speaker)\n", who);
+        return t;
+    }
     t->len = ms_to_samples(t, LONG_MS);
 
     PCMWAVEFORMAT f;
@@ -90,6 +106,11 @@ GemuToneOut *gemu_tone_open(const char *who, unsigned hz) {
 
 void gemu_tone_close(GemuToneOut *t) {
     if (!t) return;
+    if (t->speaker) {
+        gemu_win16_speaker_close();
+        free(t);
+        return;
+    }
     waveOutReset(t->wo);
     while (t->prepared) waveOutUnprepareHeader(t->wo, &t->sh->hdr[--t->prepared], sizeof(WAVEHDR));
     waveOutClose(t->wo);
@@ -121,6 +142,16 @@ void gemu_tone_play(GemuToneOut *t, unsigned ms) {
     if (!t) return;
     if (ms > GEMU_TONE_MAX_MS) ms = GEMU_TONE_MAX_MS;
     uint32_t now = gemu_host_ms();
+    if (t->speaker) {
+        /* queued for as long as it was to go on (and a little); again only
+         * when that's changed: each start clicks */
+        if (!t->on || (long)(now + ms - t->end_ms) > 0) {
+            gemu_win16_speaker_play(t->hz, ms + GRACE_MS);
+            t->end_ms = now + ms + GRACE_MS;
+            t->on = true;
+        }
+        return;
+    }
     if (!t->on) {
         t->on = true;
         t->end_ms = now + ms;
@@ -145,6 +176,11 @@ void gemu_tone_play(GemuToneOut *t, unsigned ms) {
 
 void gemu_tone_stop(GemuToneOut *t) {
     if (!t || !t->on) return;
+    if (t->speaker) {
+        gemu_win16_speaker_stop();
+        t->on = false;
+        return;
+    }
     waveOutReset(t->wo);
     t->on = t->hold = false;
 }

@@ -588,9 +588,9 @@ bool dos_gui_input_line(const char *title, const char *prompt, char *buf, size_t
 }
 
 bool dos_gui_choose_file(const char *title, char *path, size_t len) {
-    static const DosChooserUi ui = { choose_file_list, dos_gui_input_line };
+    static const GemuChooserUi ui = { choose_file_list, dos_gui_input_line };
     gfx_begin();
-    bool ok = dos_choose_file_with(&ui, title, path, len);
+    bool ok = gemu_choose_file_with(&ui, title, path, len);
     gfx_end();
     return ok;
 }

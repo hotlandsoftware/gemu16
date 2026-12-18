@@ -20,4 +20,8 @@ command line, and `GEMU -M ?` lists the machines of the cores it finds, beside
 it and then on PATH.  A core can be left out, or installed on its own; it also
 runs by itself, with the same command line.
 
-This should work on all variants of Windows 3.1, Windows 3.0 untested
+This should work on all variants of Windows 3.1, and on Windows 3.0 in standard
+or 386 enhanced mode.  Windows 3.0 without Multimedia Extensions has no
+MMSYSTEM.DLL or COMMDLG.DLL: there, the beeper machines (CHIP-8 and the
+like) sound through the PC speaker, the others are silent, and a list of
+files stands in for the Open dialog.
