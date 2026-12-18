@@ -31,7 +31,7 @@ static HWND   win, output, input, prompt;
 static WNDPROC input_proc, output_proc;   /* the edit controls' own */
 static char  *text;               /* the transcript, with \r\n */
 static unsigned text_len;
-static char   history[HISTORY_MAX][MON_LINE_MAX];
+static char  *history[HISTORY_MAX];   /* (each as long as it is: 640K in real mode) */
 static int    n_history, browse;  /* browse: the line Up/Down is at (n_history: a new one) */
 static int    line_h;
 
@@ -102,11 +102,15 @@ static void submit(void) {
     browse = n_history;
     if (!line[0]) return;
     if (!n_history || strcmp(history[n_history - 1], line) != 0) {
-        if (n_history == HISTORY_MAX) {
-            memmove(history[0], history[1], sizeof(history[0]) * (HISTORY_MAX - 1));
-            n_history--;
+        char *copy = strdup(line);
+        if (copy) {
+            if (n_history == HISTORY_MAX) {
+                free(history[0]);
+                memmove(&history[0], &history[1], sizeof(history[0]) * (HISTORY_MAX - 1));
+                n_history--;
+            }
+            history[n_history++] = copy;
         }
-        strcpy(history[n_history++], line);
     }
     browse = n_history;
     if (!gemu_monitor_enqueue_command(the_mon, line))

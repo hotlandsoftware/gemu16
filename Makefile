@@ -390,7 +390,7 @@ build/wr/gemu16.lib: $(SHARED_SRCS:%.c=build/wr/%.obj)
 # segment, or discard and reload one, but nothing updates the far pointers
 # to its functions kept in data (devices', callbacks, the C library's own),
 # nor to -zc's strings in it.  So GCMOS, 520 KB of code, isn't built: it
-# can't fit in real mode's 640 KB.  The others do.
+# can't fit in real mode's 640 KB, and GCRCA has only the VIP.
 define link_wr
 	@mkdir -p bin/wr
 	{ echo "system windows"; echo "name $(1)"; \
@@ -406,7 +406,9 @@ bin/wr/GEMU.EXE: build/wr/src/launcher.obj build/wr/gemu16.lib build/gemu16.res
 	$(call link_wr,$@,GEMU,GEMU - Generic EMUlator,build/wr/src/launcher.obj)
 bin/wr/GCCHIP8.EXE: build/wr/src/main_chip8.obj $(CHIP8_FAM_SRCS:%.c=build/wr/%.obj) build/wr/gemu16.lib build/gemu16.res
 	$(call link_wr,$@,GCCHIP8,GEMU core: CHIP-8,$(filter %.obj,$^))
-bin/wr/GCRCA.EXE: build/wr/src/main_rca.obj $(RCA_FAM_SRCS:%.c=build/wr/%.obj) build/wr/gemu16.lib build/gemu16.res
+# (the VIP only, for room: see src/rca_setup.c)
+WR_RCA_SRCS := $(filter-out %/machine_pecom.c %/machine_destroyer.c %/machine_studio2.c,$(RCA_FAM_SRCS))
+bin/wr/GCRCA.EXE: build/wr/src/main_rca.obj $(WR_RCA_SRCS:%.c=build/wr/%.obj) build/wr/gemu16.lib build/gemu16.res
 	$(call link_wr,$@,GCRCA,GEMU core: RCA COSMAC,$(filter %.obj,$^))
 install-realmode: realmode
 	mkdir -p $(WRDESTDIR)

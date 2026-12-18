@@ -1,7 +1,9 @@
 #include "vip.h"
+#ifndef GEMU_REALMODE
 #include "destroyer.h"
 #include "studio2.h"
 #include "pecom.h"
+#endif
 #include "romdb.h"
 #include "input/rca_keyboard.h"
 #include "gemu/gemu.h"
@@ -11,6 +13,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+
+/* PM(x): x but in Windows 3.0 real mode's build, which has room only for
+ * the VIP (src/machines.inc's GEMU_MACHINE_PM). */
+#ifdef GEMU_REALMODE
+#define PM(...)
+#define DEFAULT_MACHINE "vip"
+#else
+#define PM(...) __VA_ARGS__
+#define DEFAULT_MACHINE "studio2"
+#endif
 
 /* GEMU's data/machine/rca XML files: what each machine is, and its defaults. */
 typedef struct {
@@ -22,39 +34,39 @@ typedef struct {
 } MachineDef;
 
 static const MachineDef machine_defs[] = {
-    { "altair2",   "destroyer", "cdp1869", "pcspk", "pal"  },
-    { "apollo80",  "studio2",   "cdp1861", "pcspk", "pal"  },
-    { "cm1200",    "studio2",   "cdp1861", "pcspk", "pal"  },
-    { "destroyer", "destroyer", "cdp1869", "pcspk", "pal"  },
-    { "mpt02",     "studio2",   "cdp1861", "pcspk", "pal"  },
-    { "mpt02j",    "studio2",   "cdp1861", "pcspk", "pal"  },
-    { "mtc9016",   "studio2",   "cdp1861", "pcspk", "pal"  },
-    { "pecom32",   "pecom32",   "cdp1869", "pcspk", "pal"  },
-    { "pecom64",   "pecom32",   "cdp1869", "pcspk", "pal"  },
+    PM({ "altair2",   "destroyer", "cdp1869", "pcspk", "pal"  },)
+    PM({ "apollo80",  "studio2",   "cdp1861", "pcspk", "pal"  },)
+    PM({ "cm1200",    "studio2",   "cdp1861", "pcspk", "pal"  },)
+    PM({ "destroyer", "destroyer", "cdp1869", "pcspk", "pal"  },)
+    PM({ "mpt02",     "studio2",   "cdp1861", "pcspk", "pal"  },)
+    PM({ "mpt02j",    "studio2",   "cdp1861", "pcspk", "pal"  },)
+    PM({ "mtc9016",   "studio2",   "cdp1861", "pcspk", "pal"  },)
+    PM({ "pecom32",   "pecom32",   "cdp1869", "pcspk", "pal"  },)
+    PM({ "pecom64",   "pecom32",   "cdp1869", "pcspk", "pal"  },)
     { "rca",       "rca",       NULL,      NULL,    "ntsc" },
-    { "sm1200",    "studio2",   "cdp1861", "pcspk", "pal"  },
-    { "studio2",   "studio2",   "cdp1861", "pcspk", "ntsc" },
+    PM({ "sm1200",    "studio2",   "cdp1861", "pcspk", "pal"  },)
+    PM({ "studio2",   "studio2",   "cdp1861", "pcspk", "ntsc" },)
     { "vip",       "vip",       "cdp1861", "pcspk", "ntsc" },
-    { "visicom",   "studio2",   "cdp1861", "pcspk", "ntsc" },
+    PM({ "visicom",   "studio2",   "cdp1861", "pcspk", "ntsc" },)
 };
 
 /* ── Device registry ─────────────────────────────────────────────────────── */
 
 static const GemuDevDesc machines[] = {
-    { "altair2", "Cidelsa Altair II (1981)" },
-    { "apollo80", "Academy Apollo 80 (1978) [working]" },
-    { "cm1200", "Conic M-1200 (1978) (alias for studio2)" },
-    { "destroyer", "Cidelsa Destroyer (1981)" },
-    { "mpt02", "Victory MPT-02 (1978) (alias for studio2)" },
-    { "mpt02j", "Hanimex MPT-02 (1978) (alias for studio2)" },
-    { "mtc9016", "Mustang 9016 (1978) (alias for studio2)" },
-    { "pecom32", "Pecom 32 (1985)" },
-    { "pecom64", "Pecom 64 (1985) (alias for pecom32)" },
+    PM({ "altair2", "Cidelsa Altair II (1981)" },)
+    PM({ "apollo80", "Academy Apollo 80 (1978) [working]" },)
+    PM({ "cm1200", "Conic M-1200 (1978) (alias for studio2)" },)
+    PM({ "destroyer", "Cidelsa Destroyer (1981)" },)
+    PM({ "mpt02", "Victory MPT-02 (1978) (alias for studio2)" },)
+    PM({ "mpt02j", "Hanimex MPT-02 (1978) (alias for studio2)" },)
+    PM({ "mtc9016", "Mustang 9016 (1978) (alias for studio2)" },)
+    PM({ "pecom32", "Pecom 32 (1985)" },)
+    PM({ "pecom64", "Pecom 64 (1985) (alias for pecom32)" },)
     { "rca", "Generic RCA COSMAC machine (flat 64 KB) [preliminary]" },
-    { "sm1200", "Sheen M1200 (1978) (alias for studio2)" },
-    { "studio2", "RCA Studio II (1977)" },
+    PM({ "sm1200", "Sheen M1200 (1978) (alias for studio2)" },)
+    PM({ "studio2", "RCA Studio II (1977)" },)
     { "vip", "RCA COSMAC VIP (1977)" },
-    { "visicom", "Visicom COM-100 (1978) (alias for studio2) [working]" },
+    PM({ "visicom", "Visicom COM-100 (1978) (alias for studio2) [working]" },)
 };
 static const GemuDevDesc cpus[] = {
     {"cdp1802", "RCA CDP1802 COSMAC"},
@@ -92,7 +104,7 @@ static const GemuArgsDef def = {
         "  -soundhw NAME    Sound hardware     (use -soundhw ? to list)\n"
         "  -tape FILE       Insert a cassette tape (raw binary, loaded at 0x0000)\n"
         "  -tape ADDR:FILE  Insert a cassette tape at the given load address\n"
-        "  -cartridge FILE  Insert a cartridge (Studio II; raw binary or ST2 format)\n"
+   PM(  "  -cartridge FILE  Insert a cartridge (Studio II; raw binary or ST2 format)\n")
         "ADDR is decimal, or hexadecimal after 0x.  One letter before a colon is\n"
         "a drive: C:\\VIP\\GAME.BIN, 0x0200:C:\\VIP\\GAME.BIN.\n"
         "\nExample commands:\n"
@@ -100,7 +112,7 @@ static const GemuArgsDef def = {
         "  GEMU -M vip -vga cdp1869 -rom FPBCOLOR.BIN\n"
         "  GEMU -M vip -device keypad -rom 0x8000:MONITOR.ROM -rom 0x0000:CHIP8.BIN\n"
         "       -rom 0x0200:GAME.CH8   (with nothing at 0x0000: the monitor)\n"
-        "  GEMU -M studio2 -rom C:\\ROMS\\STUDIO2 -cartridge GAME.ST2\n",
+   PM(  "  GEMU -M studio2 -rom C:\\ROMS\\STUDIO2 -cartridge GAME.ST2\n"),
 };
 
 /* ── ROM load helper ─────────────────────────────────────────────────────── */
@@ -200,7 +212,7 @@ int rca_setup(int argc, char *argv[]) {
         gemu_err("gemu: -M machine feature options are not supported for RCA machines\n");
         return 1;
     }
-    const char *alias = args.machine ? args.machine : "studio2";
+    const char *alias = args.machine ? args.machine : DEFAULT_MACHINE;
     for (int i = 0; i < COUNT(machine_defs); i++) {
         const MachineDef *md = &machine_defs[i];
         if (strcmp(alias, md->name) != 0) continue;
@@ -307,6 +319,7 @@ int rca_setup(int argc, char *argv[]) {
         return 1;
     }
 
+#ifndef GEMU_REALMODE
     if (cfg.machine == RCA_MACHINE_PECOM32) {
         RcaPecom32State *s = rca_pecom32_create(&cfg);
         if (!s) return 1;
@@ -322,7 +335,9 @@ int rca_setup(int argc, char *argv[]) {
         if (!s) return 1;
         rca_studio2_run(s, &cfg);
         rca_studio2_destroy(s);
-    } else {
+    } else
+#endif
+    {
         RcaVipState *s = rca_vip_create(&cfg);
         if (!s) return 1;
         rca_machine_run(s);

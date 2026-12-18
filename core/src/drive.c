@@ -56,6 +56,14 @@ static bool               snapshot_all;
 static bool               no_defaults;
 static bool               own_images;
 
+/* Scratch buffers too big for the stack, kept between calls, but allocated
+ * only when first wanted: most runs never load a state or add a -drive, and
+ * in Windows 3.0's real mode every KB of the 640 counts. */
+static void *scratch(void **p, size_t size) {
+    if (!*p) *p = malloc(size);
+    return *p;
+}
+
 /* (in GemuDriveInterface's order) */
 static const struct {
     const char *name;
@@ -306,16 +314,20 @@ static bool state_load(GemuDrive *d, const StateIo *io, bool strict) {
     if (usable && h.n && !d->snap) {
         /* The saved writes must not land in the image: run this drive in
          * snapshot mode from here on. */
-        static char file[sizeof(d->file)], err[600];
-        snprintf(file, sizeof(file), "%s", d->file);
+        static struct { char file[sizeof(d->file)], err[600]; } *t;
+        if (!scratch((void **)&t, sizeof *t)) {
+            gemu_err("gemu: loadvm: %s: out of memory\n", name);
+            return false;
+        }
+        snprintf(t->file, sizeof(t->file), "%s", d->file);
         d->snapshot = true;
-        if (!open_medium(d, file, err, sizeof(err))) {
-            gemu_err("gemu: loadvm: %s: %s\n", name, err);
+        if (!open_medium(d, t->file, t->err, sizeof(t->err))) {
+            gemu_err("gemu: loadvm: %s: %s\n", name, t->err);
             if (strict) return false;
             usable = false;
         } else
             gemu_err("gemu: loadvm: %s: the saved state has snapshot-mode writes;"
-                     " '%s' is now in snapshot mode for this run\n", name, file);
+                     " '%s' is now in snapshot mode for this run\n", name, t->file);
     }
     if (usable && d->snap)                      /* the saved overlay replaces ours */
         for (size_t i = 0; i < d->n_snap; i++) { chunk_free(d->snap[i]); d->snap[i] = NULL; }
@@ -383,12 +395,16 @@ static bool media_file(GemuStateReader *r, char file[512]) {
 static bool media_check(void *ud, GemuStateReader *r) {
     GemuDrive *d = *(GemuDrive **)ud;
     const char *name = d ? d->name : "the drive";
-    static char file[512];
+    static char *file;                          /* [512] */
     StateHead h;
     StateIo io;
     io.put = NULL;
     io.get = r_get;
     io.ud = r;
+    if (!scratch((void **)&file, 512)) {
+        gemu_state_refuse(r, "%s: out of memory", name);
+        return false;
+    }
     if (!media_file(r, file) || !read_head(&io, &h)) {
         gemu_state_refuse(r, "%s: damaged drive state", name);
         return false;
@@ -424,9 +440,9 @@ static bool media_check(void *ud, GemuStateReader *r) {
 
 static bool media_load(void *ud, GemuStateReader *r) {
     GemuDrive *d = *(GemuDrive **)ud;
-    static char file[512];
+    static char *file;                          /* [512] */
     StateIo io;
-    if (!media_file(r, file))
+    if (!scratch((void **)&file, 512) || !media_file(r, file))
         return false;
     if (d && d->f && file[0] && strcmp(file, d->file))
         gemu_err("gemu: loadvm: warning: %s: the state was saved with '%s' in it; "
@@ -570,10 +586,14 @@ void gemu_drive_snapshot_all(void) {
         if (d->snapshot) continue;
         d->snapshot = true;
         if (d->f) {
-            static char file[sizeof(d->file)], err[600];
-            snprintf(file, sizeof(file), "%s", d->file);
-            if (!open_medium(d, file, err, sizeof(err)))
-                gemu_err("gemu: -snapshot: %s\n", err);
+            static struct { char file[sizeof(d->file)], err[600]; } *t;
+            if (!scratch((void **)&t, sizeof *t)) {
+                gemu_err("gemu: -snapshot: out of memory\n");
+                return;
+            }
+            snprintf(t->file, sizeof(t->file), "%s", d->file);
+            if (!open_medium(d, t->file, t->err, sizeof(t->err)))
+                gemu_err("gemu: -snapshot: %s\n", t->err);
         }
     }
 }
@@ -685,55 +705,56 @@ static bool drive_err(GemuDrive *d, const char *opts, const char *why) {
 }
 
 bool gemu_drive_add(const char *opts) {
-    static char buf[1024], file[512], why[700];
+    static struct { char buf[1024], file[512], why[700], err[600]; } *t;
     char id[64] = "";
     GemuDrive *d = calloc(1, sizeof(*d));
     if (!d) return false;
+    if (!scratch((void **)&t, sizeof *t)) return drive_err(d, opts, "out of memory");
     d->iface = default_if;
     d->media = GEMU_DRIVE_MEDIA_DISK;
     d->snapshot = snapshot_all;
     int bus = -1, unit = -1, index = -1;
     bool have_file = false, readonly_set = false, if_given = false;
-    file[0] = '\0';
+    t->file[0] = '\0';
 
-    if (snprintf(buf, sizeof(buf), "%s", opts) >= (int)sizeof(buf))
+    if (snprintf(t->buf, sizeof(t->buf), "%s", opts) >= (int)sizeof(t->buf))
         return drive_err(d, opts, "options too long");
-    char *p = buf, *val;
+    char *p = t->buf, *val;
     for (char *key; (key = next_opt(&p, &val)) != NULL; ) {
         if (!*key) continue;
         if (!strcmp(key, "file")) {
-            snprintf(file, sizeof(file), "%s", val ? val : "");
+            snprintf(t->file, sizeof(t->file), "%s", val ? val : "");
             have_file = val && *val;
         } else if (!strcmp(key, "if")) {
             int i;
             for (i = 0; i < GEMU_DRIVE_IF_COUNT && (!val || strcmp(val, if_info[i].name)); i++) {}
             if (i == GEMU_DRIVE_IF_COUNT) {
-                snprintf(why, sizeof why, "unsupported interface name: '%s'", val ? val : "");
-                return drive_err(d, opts, why);
+                snprintf(t->why, sizeof t->why, "unsupported interface name: '%s'", val ? val : "");
+                return drive_err(d, opts, t->why);
             }
             d->iface = (GemuDriveInterface)i;
             if_given = true;
         } else if (!strcmp(key, "bus")) {
             if (!val || !parse_int(val, &bus)) {
-                snprintf(why, sizeof why, "invalid bus '%s'", val ? val : "");
-                return drive_err(d, opts, why);
+                snprintf(t->why, sizeof t->why, "invalid bus '%s'", val ? val : "");
+                return drive_err(d, opts, t->why);
             }
         } else if (!strcmp(key, "unit")) {
             if (!val || !parse_int(val, &unit)) {
-                snprintf(why, sizeof why, "invalid unit '%s'", val ? val : "");
-                return drive_err(d, opts, why);
+                snprintf(t->why, sizeof t->why, "invalid unit '%s'", val ? val : "");
+                return drive_err(d, opts, t->why);
             }
         } else if (!strcmp(key, "index")) {
             if (!val || !parse_int(val, &index)) {
-                snprintf(why, sizeof why, "invalid index '%s'", val ? val : "");
-                return drive_err(d, opts, why);
+                snprintf(t->why, sizeof t->why, "invalid index '%s'", val ? val : "");
+                return drive_err(d, opts, t->why);
             }
         } else if (!strcmp(key, "media")) {
             if      (val && !strcmp(val, "disk"))  d->media = GEMU_DRIVE_MEDIA_DISK;
             else if (val && !strcmp(val, "cdrom")) d->media = GEMU_DRIVE_MEDIA_CDROM;
             else {
-                snprintf(why, sizeof why, "'%s' invalid media", val ? val : "");
-                return drive_err(d, opts, why);
+                snprintf(t->why, sizeof t->why, "'%s' invalid media", val ? val : "");
+                return drive_err(d, opts, t->why);
             }
         } else if (!strcmp(key, "readonly")) {
             if (!parse_bool(val, &d->readonly)) return drive_err(d, opts, "readonly must be on or off");
@@ -742,9 +763,9 @@ bool gemu_drive_add(const char *opts) {
             if (!parse_bool(val, &d->snapshot)) return drive_err(d, opts, "snapshot must be on or off");
         } else if (!strcmp(key, "format")) {
             if (!own_images && (!val || strcmp(val, "raw") != 0)) {
-                snprintf(why, sizeof why, "unsupported format '%s' (only raw images are supported)",
+                snprintf(t->why, sizeof t->why, "unsupported format '%s' (only raw images are supported)",
                          val ? val : "");
-                return drive_err(d, opts, why);
+                return drive_err(d, opts, t->why);
             }
         } else if (!strcmp(key, "id")) {
             snprintf(id, sizeof(id), "%s", val ? val : "");
@@ -756,8 +777,8 @@ bool gemu_drive_add(const char *opts) {
                    !strcmp(key, "throttling.bps-total")) {
             /* accepted for QEMU compatibility; no effect */
         } else {
-            snprintf(why, sizeof why, "Invalid parameter '%s'", key);
-            return drive_err(d, opts, why);
+            snprintf(t->why, sizeof t->why, "Invalid parameter '%s'", key);
+            return drive_err(d, opts, t->why);
         }
     }
 
@@ -767,9 +788,9 @@ bool gemu_drive_add(const char *opts) {
         d->readonly = true;
     }
     if (!have_file && !removable(d)) {
-        snprintf(why, sizeof why, "a %s drive needs file= (only removable drives can be empty)",
+        snprintf(t->why, sizeof t->why, "a %s drive needs file= (only removable drives can be empty)",
                  if_info[d->iface].name);
-        return drive_err(d, opts, why);
+        return drive_err(d, opts, t->why);
     }
 
     if (index >= 0 && (bus >= 0 || unit >= 0))
@@ -786,8 +807,8 @@ bool gemu_drive_add(const char *opts) {
     if (id[0]) {
         for (int i = 0; i < n_drives; i++)
             if (!strcmp(drives[i]->name, id)) {
-                snprintf(why, sizeof why, "Duplicate ID '%s' for drive", id);
-                return drive_err(d, opts, why);
+                snprintf(t->why, sizeof t->why, "Duplicate ID '%s' for drive", id);
+                return drive_err(d, opts, t->why);
             }
         snprintf(d->name, sizeof(d->name), "%s", id);
     } else {
@@ -795,10 +816,9 @@ bool gemu_drive_add(const char *opts) {
     }
 
     if (have_file && own_images) {
-        snprintf(d->file, sizeof(d->file), "%s", file);   /* the machine opens it */
+        snprintf(d->file, sizeof(d->file), "%s", t->file);   /* the machine opens it */
     } else if (have_file) {
-        static char err[600];
-        if (!open_medium(d, file, err, sizeof(err))) return drive_err(d, opts, err);
+        if (!open_medium(d, t->file, t->err, sizeof(t->err))) return drive_err(d, opts, t->err);
     }
     drives[n_drives++] = d;
     return true;
@@ -807,16 +827,20 @@ bool gemu_drive_add(const char *opts) {
 bool gemu_drive_add_legacy(GemuDriveInterface iface, int index,
                            GemuDriveMedia media, const char *file) {
     /* Build the -drive string QEMU's drive_add() builds, escaping commas. */
-    static char esc[1100], opts[1200];
+    static struct { char esc[1100], opts[1200]; } *t;
     size_t o = 0;
-    for (const char *s = file; *s && o + 2 < sizeof(esc); s++) {
-        if (*s == ',') esc[o++] = ',';
-        esc[o++] = *s;
+    if (!scratch((void **)&t, sizeof *t)) {
+        gemu_err("gemu: out of memory\n");
+        return false;
     }
-    esc[o] = '\0';
-    snprintf(opts, sizeof(opts), "file=%s,if=%s,index=%d,media=%s", esc,
+    for (const char *s = file; *s && o + 2 < sizeof(t->esc); s++) {
+        if (*s == ',') t->esc[o++] = ',';
+        t->esc[o++] = *s;
+    }
+    t->esc[o] = '\0';
+    snprintf(t->opts, sizeof(t->opts), "file=%s,if=%s,index=%d,media=%s", t->esc,
              if_info[iface].name, index, media == GEMU_DRIVE_MEDIA_CDROM ? "cdrom" : "disk");
-    if (!gemu_drive_add(opts)) return false;
+    if (!gemu_drive_add(t->opts)) return false;
     /* QEMU gives -hda..-hdd and -cdrom the machine's default interface:
      * IDE here unless the machine resolves it otherwise. */
     if (iface == GEMU_DRIVE_IF_IDE)

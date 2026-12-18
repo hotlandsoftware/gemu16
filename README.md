@@ -32,5 +32,6 @@ make realmode           # bin/wr: GEMU.EXE, GCCHIP8.EXE, GCRCA.EXE
 make install-realmode   # to ~/dosbox-x/GEMUWR; WRDESTDIR=... for elsewhere
 ```
 It has the launcher and the CHIP-8 core. GCMOS.EXE isn't built, being too
-large for 640K, and GCRCA.EXE doesn't yet fit either: it starts, but runs out
-of memory making the machine.
+large for 640K. GCRCA.EXE is built with only the VIP, but doesn't fit yet
+either: it starts and gets the VIP's 64 KB, but runs out of memory making the
+rest of the machine (about 55 KB short).
