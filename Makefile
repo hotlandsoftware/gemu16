@@ -121,7 +121,7 @@ A26_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/atari2600_core.c $(MOS_SRCS) \
 
 A4_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/atari400_core.c $(MOS_SRCS) $(A400_SRCS) \
                 core/src/state_pages.c core/src/args.c core/src/usage.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
-                core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
+                core/src/memory.c core/src/menu.c core/src/gemu_display_menu.c $(DEV_SRCS) $(MON_TEST_SRCS))
 
 NES_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/nes_core.c $(MOS_SRCS) \
                  $(filter-out %/machine_nes.c %/nes_frontend.c,$(NES_SRCS)) \

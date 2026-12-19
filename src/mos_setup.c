@@ -148,7 +148,8 @@ static const GemuArgsDef def = {
         "  -symbols FILE      Load assembler labels for the monitor (DASM -s, VICE)\n"
         "  -fda FILE          Insert a floppy disk image (-floppy is an alias;\n"
         "                     also -drive file=FILE[,if=floppy]): NES -device fds,\n"
-        "                     Atari 400/800 -device atari810\n"
+        "                     Atari 400/800 -device atari810 (-fdb, -drive\n"
+        "                     if=floppy,index=N: drive D<N+1>:, up to D8:)\n"
         "  -tape [ADDR:]FILE  Insert a cassette tape\n"
         "  -cg NAME           Character generator\n"
         "  -vga NAME          Graphics card\n"
@@ -250,7 +251,8 @@ static bool parse_soundhw(const char *hw, MosSoundType *out, uint32_t *mask) {
     return true;
 }
 
-static bool attach_device(MosConfig *cfg, bool *want_vt100, const char *name) {
+/* -device NAME, or (dflt) one of the machine's default devices. */
+static bool attach_device(MosConfig *cfg, bool *want_vt100, const char *name, bool dflt) {
     if (strcmp(name, "none") == 0) {
         cfg->devices_none = true;
         cfg->generic_keyboard = false;
@@ -297,7 +299,15 @@ static bool attach_device(MosConfig *cfg, bool *want_vt100, const char *name) {
             return false;
         }
         cfg->devices_none = false;
-        if (name[0] == 'a' && name[1] == 't') cfg->atari810 = true;
+        if (name[0] == 'a' && name[1] == 't') {
+            cfg->atari810 = true;
+            /* each one given is a drive (D1:, D2:, ...); the default is D1: */
+            if (!dflt && ++cfg->atari810_given > MOS_ATARI_MAX_DRIVES) {
+                gemu_err("gemu: -device atari810: at most %d drives (D1: to D%d:)\n",
+                         MOS_ATARI_MAX_DRIVES, MOS_ATARI_MAX_DRIVES);
+                return false;
+            }
+        }
         else if (name[0] == 'a')              cfg->axlon1056 = true;
         else                                  cfg->generic_keyboard = true;
         return true;
@@ -371,7 +381,7 @@ static bool attach_default_devices(MosConfig *cfg, bool *want_vt100, const char 
     snprintf(buf, sizeof(buf), "%s", devices);
     for (char *tok = strtok(buf, ","); tok; tok = strtok(NULL, ",")) {
         while (*tok == ' ' || *tok == '\t') tok++;
-        if (*tok && !attach_device(cfg, want_vt100, tok))
+        if (*tok && !attach_device(cfg, want_vt100, tok, true))
             return false;
     }
     return true;
@@ -600,7 +610,7 @@ int mos_setup(int argc, char *argv[]) {
                 gemu_print_table("Available devices", devices, COUNT(devices));
                 return 0;
             }
-            if (!attach_device(&cfg, &want_vt100, name)) return 1;
+            if (!attach_device(&cfg, &want_vt100, name, false)) return 1;
         } else if (strcmp(rem[i], "-soundhw") == 0) {
             if (i + 1 >= nrem) { gemu_err("gemu: -soundhw requires an argument\n"); return 1; }
             const char *hw = rem[++i];
@@ -639,11 +649,27 @@ int mos_setup(int argc, char *argv[]) {
         }
     }
 
-    /* The floppy drive from -fda / -drive (gemu/drive.h): an empty one
-     * (-drive if=floppy) starts without a disk, as without -fda. */
+    /* The floppy drives from -fda / -fdb / -drive (gemu/drive.h): the NES's
+     * FDS takes floppy0, the Atari's 810s floppy0-7 (D1: to D8:, a disk for
+     * one adding the drives up to it).  An empty one (-drive if=floppy)
+     * starts without a disk. */
     GemuDrive *floppy0 = gemu_drive_get(GEMU_DRIVE_IF_FLOPPY, 0, 0);
-    if (floppy0 && gemu_drive_filename(floppy0)[0])
+    bool atari_floppy = false;
+    if (cfg.machine == MOS_MACHINE_ATARI400) {
+        int n = cfg.atari810 ? (cfg.atari810_given > 1 ? cfg.atari810_given : 1) : 0;
+        for (int u = 0; u < MOS_ATARI_MAX_DRIVES; u++) {
+            GemuDrive *d = u ? gemu_drive_get(GEMU_DRIVE_IF_FLOPPY, 0, u) : floppy0;
+            if (!d) continue;
+            atari_floppy = true;
+            if (u + 1 > n) n = u + 1;
+            if (gemu_drive_filename(d)[0]) cfg.atari_disk[u].path = gemu_drive_filename(d);
+            cfg.atari_disk[u].readonly = gemu_drive_readonly(d);
+            cfg.atari_disk[u].snapshot = gemu_drive_snapshot(d);
+        }
+        cfg.atari_drives = n;
+    } else if (floppy0 && gemu_drive_filename(floppy0)[0]) {
         cfg.fda_path = gemu_drive_filename(floppy0);
+    }
     if (!gemu_drive_check_unclaimed(args.machine ? args.machine : "nes"))
         return 1;
     if (floppy0 && cfg.machine != MOS_MACHINE_NES && cfg.machine != MOS_MACHINE_ATARI400) {
@@ -672,8 +698,8 @@ int mos_setup(int argc, char *argv[]) {
             gemu_err("gemu: atari2600 requires -cartridge FILE (a .bin/.a26 ROM image)\n");
             return 1;
         }
-    } else if (cfg.machine == MOS_MACHINE_ATARI400 && floppy0 && !cfg.atari810) {
-        gemu_err("gemu: -fda requires -device atari810\n");
+    } else if (cfg.machine == MOS_MACHINE_ATARI400 && atari_floppy && !cfg.atari810) {
+        gemu_err("gemu: a floppy (-fda, -fdb, -drive if=floppy) requires -device atari810\n");
         return 1;
     } else if (cfg.machine != MOS_MACHINE_APPLE1 && cfg.n_roms == 0) {
         gemu_err("gemu: no ROM specified\n"

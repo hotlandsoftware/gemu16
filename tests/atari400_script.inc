@@ -123,7 +123,7 @@ static MosConfig a4_config(uint32_t ram, const char *cart, bool disk, bool axlon
     c.n_roms = 1;
     c.cart_path = cart;
     c.atari810 = true;
-    c.fda_path = disk ? "A4DISK.ATR" : NULL;
+    c.atari_disk[0].path = disk ? "A4DISK.ATR" : NULL;   /* D1: */
     c.axlon1056 = axlon;
     c.generic_keyboard = true;
     return c;
@@ -281,11 +281,11 @@ static void a4_runs(void) {
     a4_report(s, "800mf:again");
     a4_maxflash_report(s, "800mf:again");
     /* the disk out, and in */
-    CHECK(a400_floppy_eject(s, err, sizeof err) == GEMU_MEDIA_OK);
+    CHECK(a400_floppy_eject(&s->drive[0], err, sizeof err) == GEMU_MEDIA_OK);
     a400_reset(s);
     a4_frames(s, 12);
     a4_report(s, "800mf:nodisk");
-    QUIET(r = a400_floppy_change(s, "A4DISK.ATR", err, sizeof err));
+    QUIET(r = a400_floppy_change(&s->drive[0], "A4DISK.ATR", err, sizeof err));
     CHECK(r == GEMU_MEDIA_OK);
     a400_reset(s);
     a4_frames(s, 12);
@@ -320,7 +320,7 @@ static void a4_runs(void) {
     line(o);
     if (s) atari400_destroy(s);
     c = a4_config(0x4000, NULL, false, false);
-    c.fda_path = "A4OS.ROM";
+    c.atari_disk[0].path = "A4OS.ROM";
     QUIET(s = atari400_create(&c));
     snprintf(o, sizeof o, "OS as a disk: %s", s ? "taken" : "refused");
     line(o);
@@ -344,7 +344,7 @@ static const char *const a4mon_script[] = {
     "watch 80", "@frames 2", "info status", "delete", "cont", "@frames 1",
     "sendkey Hello", "@frames 40", "x 84 1", "x 2000 40",
     "screendump S.PPM", "@crc S.PPM", "@rm S.PPM",
-    "info block", "eject floppy", "info block", "change floppy A4DISK.ATR", "info block",
+    "info block", "eject floppy0", "info block", "change floppy0 A4DISK.ATR", "info block",
     "eject cartridge", "info block", "@frames 3", "change cartridge A4MF.CAR", "info block",
     "@frames 5", "x a000 8", "x 700 5",
     "device_del keyboard", "sendkey x", "device_add keyboard", "sendkey x", "@frames 8",

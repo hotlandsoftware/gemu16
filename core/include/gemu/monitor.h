@@ -113,10 +113,14 @@ void         gemu_monitor_set_wav(GemuMonitor *mon, const GemuMonWav *wav);
 bool         gemu_monitor_register_media(GemuMonitor *mon, const GemuMediaDevice *dev);
 GemuMediaDevice *gemu_monitor_find_media(GemuMonitor *mon, const char *name);
 
-/* ── Input ports: device_add / device_del, and the Input menu ─────────── */
+/* ── Ports: device_add / device_del, and the Input and Blocks menus ──────
+ * A port holds one device, plugged in and out with device_add/device_del
+ * (and the menus): an input device's (a controller port: Input menu), or -
+ * storage - a drive bay's (Blocks menu: Add drive..., and Remove drive on
+ * the drive's media slot, which isn't listed while the bay is empty). */
 typedef struct GemuInputPort {
-    const char *name;                  /* the bus: "keypad" */
-    const char *label;                 /* for the Input menu: "Hex keypad" (NULL: name) */
+    const char *name;                  /* the bus: "keypad", "d2" */
+    const char *label;                 /* for the menus: "Hex keypad", "D2:" (NULL: name) */
     const GemuDevDesc *drivers;        /* what fits; ends with a NULL name */
     char        driver[32];            /* plugged in now; "" = nothing */
     char        id[32];                /* its id (device_add id=...); may be "" */
@@ -124,6 +128,8 @@ typedef struct GemuInputPort {
     int         arg;                   /* passed to plug: which port */
     bool      (*plug)(void *ud, int arg, const char *driver,
                       char *err, size_t err_len);
+    bool        storage;               /* a drive bay, not an input port */
+    const char *media;                 /* storage: the media slot its drive is (floppy1) */
 } GemuInputPort;
 bool         gemu_monitor_register_input_port(GemuMonitor *mon, const GemuInputPort *port);
 int          gemu_monitor_input_port_count(const GemuMonitor *mon);

@@ -7,11 +7,11 @@
 
 #define MON_QUEUE_SIZE   16
 #define MON_LINE_MAX     256
-#define MEDIA_DEVICE_MAX 4
+#define MEDIA_DEVICE_MAX 12   /* (an Atari: 8 floppies and the cartridge; GEMU 16) */
 #define ROM_ENTRY_MAX    16
 #define BP_MAX           32
 #define MON_BIND_MAX     32   /* (the Atari 2600 binds 19) */
-#define INPUT_PORT_MAX   4
+#define INPUT_PORT_MAX   12   /* input ports and drive bays (an Atari: 1 + 8; GEMU 16) */
 
 typedef struct {
     uint32_t addr;

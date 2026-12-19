@@ -2,7 +2,8 @@
  * The standard window menu bar, the same for every machine:
  *
  *   Machine  Pause, Reset, Screenshot, Quit
- *   Blocks   one submenu per media device: Change..., Eject
+ *   Blocks   Add drive... (drive bays), then one submenu per media device:
+ *            Change..., Eject (and Remove drive, a bay's drive)
  *   Input    Add device... (from a list), one submenu per input port (what's
  *            in it; change it, unplug it), one entry per input device (its
  *            keys), reset bindings
@@ -114,8 +115,9 @@ static const char *base_name(const char *path) {
 /* ── Input ports ─────────────────────────────────────────────────────────────
  * Plugging in from lists: Input > Add device... has every device the
  * machine's ports take, and for one that fits several asks which; a port's
- * Plug in... only what that port takes.  Plugging in and out is
- * device_add / device_del, as typed at the monitor. */
+ * Plug in... only what that port takes.  Blocks > Add drive... is the same
+ * for the drive bays (storage ports).  Plugging in and out is device_add /
+ * device_del, as typed at the monitor. */
 
 #define MAX_INPUT_DEVICES 16
 
@@ -144,13 +146,14 @@ static bool port_takes(const GemuInputPort *p, const char *driver) {
 
 static const char *port_label(const GemuInputPort *p) { return p->label ? p->label : p->name; }
 
-/* arg: the port, or -1 for any */
-static void pick_device(void *ud, int arg) {
-    GemuDisplay *d = ud;
+/* arg: the port, or -1 for any of the kind (input ports, or drive bays:
+ * storage) */
+static void pick(GemuDisplay *d, int arg, bool storage) {
     const char *names[MAX_INPUT_DEVICES], *items[MAX_INPUT_DEVICES];
     int n = 0, sel = 0;
     for (int i = 0; i < n_ports(d); i++) {
         if (arg >= 0 && i != arg) continue;
+        if (arg < 0 && port(d, i)->storage != storage) continue;
         for (const GemuDevDesc *c = port(d, i)->drivers; c->name; c++) {
             bool seen = false;
             for (int k = 0; k < n && !seen; k++) seen = strcmp(names[k], c->name) == 0;
@@ -160,10 +163,13 @@ static void pick_device(void *ud, int arg) {
             items[n++] = c->desc;
         }
     }
+    if (n == 0) return;
     char prompt[120];
-    if (arg >= 0) snprintf(prompt, sizeof(prompt), "Plug which device into %s?", port_label(port(d, arg)));
-    else          snprintf(prompt, sizeof(prompt), "Plug in which device?");
-    int picked = d->ui_choose_item(d, "Add device", prompt, arg >= 0 ? "Plug in" : "Add", items, n, sel);
+    const char *title = storage ? "Add drive" : "Add device";
+    if (arg >= 0)    snprintf(prompt, sizeof(prompt), "Plug which device into %s?", port_label(port(d, arg)));
+    else if (storage) snprintf(prompt, sizeof(prompt), "Add which drive?");
+    else             snprintf(prompt, sizeof(prompt), "Plug in which device?");
+    int picked = d->ui_choose_item(d, title, prompt, arg >= 0 ? "Plug in" : "Add", items, n, sel);
     if (picked < 0) return;
     const char *driver = names[picked];
     if (arg >= 0) { plug_into(d, arg, driver); return; }
@@ -175,7 +181,7 @@ static void pick_device(void *ud, int arg) {
     sel = -1;
     for (int i = 0; i < n_ports(d) && n < GEMU_DISPLAY_MAX_PORTS; i++) {
         const GemuInputPort *p = port(d, i);
-        if (!port_takes(p, driver)) continue;
+        if (p->storage != storage || !port_takes(p, driver)) continue;
         snprintf(text[n], sizeof(text[n]), "%s: %s", port_label(p), p->driver[0] ? p->driver : "(empty)");
         if (!p->driver[0] && sel < 0) sel = n;
         items[n] = text[n];
@@ -183,10 +189,25 @@ static void pick_device(void *ud, int arg) {
     }
     picked = 0;
     if (n > 1) {
-        snprintf(prompt, sizeof(prompt), "Plug %s into which port?", driver);
-        picked = d->ui_choose_item(d, "Add device", prompt, "Plug in", items, n, sel < 0 ? 0 : sel);
+        snprintf(prompt, sizeof(prompt), storage ? "Put the %s in which bay?"
+                                                 : "Plug %s into which port?", driver);
+        picked = d->ui_choose_item(d, title, prompt, "Plug in", items, n, sel < 0 ? 0 : sel);
     }
     if (picked >= 0) plug_into(d, at[picked], driver);
+}
+
+/* Input > Add device... (arg -1) and a port's Plug in... (arg: the port) */
+static void pick_device(void *ud, int arg) { pick(ud, arg, false); }
+/* Blocks > Add drive... */
+static void pick_drive(void *ud, int arg) { (void)arg; pick(ud, -1, true); }
+
+/* The drive bay whose drive is the media slot `name`, or -1. */
+static int media_bay(GemuDisplay *d, const char *name) {
+    for (int i = 0; i < n_ports(d); i++) {
+        const GemuInputPort *p = port(d, i);
+        if (p->storage && p->media && strcmp(p->media, name) == 0) return i;
+    }
+    return -1;
 }
 
 static void port_unplug(void *ud, int arg) {
@@ -232,6 +253,7 @@ static void add_port_menus(GemuDisplay *d, GemuMenu *input, const int *page_of_p
     for (int i = 0; i < n_ports(d); i++) {
         const GemuInputPort *p = port(d, i);
         char label[96];
+        if (p->storage) continue;                  /* (Blocks: Add drive...) */
         snprintf(label, sizeof(label), "%s: %s", port_label(p), p->driver[0] ? p->driver : "(empty)");
         GemuMenu *sub = gemu_menu_add_submenu(input, label);
         gemu_menu_add(sub, GEMU_MENU_ACTION, p->driver[0] ? "Change device..." : "Plug in...",
@@ -297,41 +319,57 @@ GemuMenu *gemu_display_build_menubar(GemuDisplay *d) {
     gemu_menu_add_separator(m);
     gemu_menu_add(m, GEMU_MENU_ACTION, "Quit", do_quit, d, 0);
 
-    if (gemu_monitor_media_count(d->monitor) > 0) {
+    int n_media = gemu_monitor_media_count(d->monitor);
+    bool bays = false;
+    int n_input_ports = 0;                         /* the input ports (not drive bays) */
+    for (int i = 0; i < n_ports(d); i++) {
+        if (port(d, i)->storage) bays = true;
+        else n_input_ports++;
+    }
+    if (n_media > 0 || bays) {
         GemuMenu *drives = gemu_menu_add_submenu(bar, "Blocks");
-        for (int i = 0; i < gemu_monitor_media_count(d->monitor); i++) {
+        if (bays) {
+            gemu_menu_add(drives, GEMU_MENU_ACTION, "Add drive...", pick_drive, d, -1);
+            if (n_media > 0) gemu_menu_add_separator(drives);
+        }
+        for (int i = 0; i < n_media; i++) {
+            int bay = media_bay(d, media(d, i)->name);
+            const GemuInputPort *b = bay >= 0 ? port(d, bay) : NULL;
             char label[96];
+            if (b && !b->driver[0]) continue;      /* its bay is empty: no drive */
             snprintf(label, sizeof(label), "%s: %s", media(d, i)->name,
                      media(d, i)->file[0] ? base_name(media(d, i)->file) : "(empty)");
             GemuMenu *sub = gemu_menu_add_submenu(drives, label);
             gemu_menu_add(sub, GEMU_MENU_ACTION, "Change...", drive_change, d, i);
             it = gemu_menu_add(sub, GEMU_MENU_ACTION, "Eject", drive_eject, d, i);
             if (it) it->enabled = drive_has_media;
+            if (b) {
+                gemu_menu_add_separator(sub);
+                gemu_menu_add(sub, GEMU_MENU_ACTION, "Remove drive", port_unplug, d, bay);
+            }
         }
     }
 
-    /* Input: the ports, then one entry per input device not in one; no menu
-     * at all when the machine has neither ports nor keys to rebind. */
+    /* Input: the ports, then one entry per input device not in one ("Other:
+     * NAME" below the ports); no menu at all when the machine has neither
+     * input ports nor keys to rebind. */
     int n_inputs = d->ui_input_pages ? d->ui_input_pages(d) : 0;
-    if (n_inputs > 0 || n_ports(d) > 0) {
+    if (n_inputs > 0 || n_input_ports > 0) {
         GemuMenu *input = gemu_menu_add_submenu(bar, "Input");
         int page_of_port[GEMU_DISPLAY_MAX_PORTS];
         uint32_t in_port = 0;                   /* pages that are in a port's submenu */
         for (int i = 0; i < n_ports(d) && i < GEMU_DISPLAY_MAX_PORTS; i++) {
-            page_of_port[i] = port_page(d, i);
+            page_of_port[i] = port(d, i)->storage ? -1 : port_page(d, i);
             if (page_of_port[i] >= 0) in_port |= 1UL << page_of_port[i];
         }
-        int n_rest = 0;
-        for (int i = 0; i < n_inputs; i++)
-            if (!(in_port >> i & 1)) n_rest++;
-        if (n_ports(d) > 0) {
-            add_port_menus(d, input, page_of_port);
-            if (n_rest > 0) gemu_menu_add_separator(input);
-        }
+        if (n_input_ports > 0)
+            add_port_menus(d, input, page_of_port);   /* the "Other: NAME"s follow, no divider */
         for (int i = 0; i < n_inputs; i++) {
-            char label[96];
+            char page[96], label[104];
             if (in_port >> i & 1) continue;
-            d->ui_input_page_label(d, i, label, sizeof(label));
+            d->ui_input_page_label(d, i, page, sizeof(page));
+            /* beside the ports' "Keyboard: keyboard", these as "Other: atari400" */
+            snprintf(label, sizeof(label), "%s%s", n_input_ports > 0 ? "Other: " : "", page);
             gemu_menu_add(input, GEMU_MENU_ACTION, label, input_config, d, i);
         }
         gemu_menu_add_separator(input);

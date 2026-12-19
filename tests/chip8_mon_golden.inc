@@ -44,7 +44,7 @@
 "  cpu                                  -- show CPU state (same as 'info cpu')",
 "  delete / del [N]                     -- delete breakpoint N (or all if N omitted)",
 "  device_add <driver>[,id=<id>][,bus=<port>] | help",
-"                                       -- plug in an input device ('device_add help' lists them) (not on this machine)",
+"                                       -- plug in a device: input, or a drive ('device_add help' lists them) (not on this machine)",
 "  device_del <id>                      -- unplug a device (an id, a port or a driver from 'info qtree') (not on this machine)",
 "  eject <device>                       -- eject media",
 "  expire_password vnc now|never        -- expire the VNC password now (or keep it, 'never')",

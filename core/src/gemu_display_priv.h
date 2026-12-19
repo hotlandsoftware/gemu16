@@ -3,7 +3,7 @@
 #include "gemu/menu.h"
 
 #define GEMU_DISPLAY_MAX_ACTIONS 32
-#define GEMU_DISPLAY_MAX_PORTS   4
+#define GEMU_DISPLAY_MAX_PORTS   12   /* (the monitor's INPUT_PORT_MAX) */
 #define GEMU_DISPLAY_RAW_QUEUE   32
 
 struct GemuDisplay {

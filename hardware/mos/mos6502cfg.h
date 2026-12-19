@@ -5,6 +5,8 @@
 #include "gemu/serial.h"
 #include "mos6502.h"
 
+#define MOS_ATARI_MAX_DRIVES 8   /* Atari 810s on the SIO bus: D1: to D8: */
+
 /* GEMU's hardware/mos/mos6502cfg.h: the mos family's configuration, as far
  * as the machines here use it (the generic machine, the Apple I, the KIM-1,
  * 5 Clown, Magic Fly, the Atari 2600, the Atari 400/800 and the NES). */
@@ -118,9 +120,15 @@ typedef struct MosConfig {
     const char     *cart_path;   /* cartridge file (the Ataris', the NES's .nes) */
     bool            fds_enabled; /* Famicom Disk System addon active        */
     MosCrtType      crt_type;    /* -device crt / cheap-crt */
-    bool            atari810;    /* Atari 810 SIO floppy drive attached      */
+    bool            atari810;    /* Atari 810 SIO floppy drives attached    */
+    int             atari810_given; /* -device atari810 given this many times */
     bool            axlon1056;   /* 48K base + 1008K Axlon-compatible RAM    */
-    const char     *fda_path;    /* floppy image path (NULL = no disk)      */
+    const char     *fda_path;    /* NES FDS disk image path (NULL = no disk) */
+    /* Atari 810 drives D1:..D8: (with atari810): how many (0: just D1:),
+     * and each one's disk at start - path NULL for none */
+    int             atari_drives;
+    struct { const char *path; bool readonly, snapshot; }
+                    atari_disk[MOS_ATARI_MAX_DRIVES];
     bool            generic_keyboard; /* -device keyboard: host ASCII/QWERTY keyboard */
     bool            is_7mezzo;   /* MOS_MACHINE_MAGICFLY game variant: "7 e Mezzo" vs Magic Fly */
     NesDeviceType   ports[NES_PORTS]; /* devices on controller ports 1-2 */
