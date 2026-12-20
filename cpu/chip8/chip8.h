@@ -20,7 +20,6 @@
 #define CHIP8_NUM_KEYS    16
 #define CHIP8_TIMER_HZ        60
 #define CHIP8_DEFAULT_CPF     10   /* classic .ch8 ROMs: ~600 Hz at 60 fps */
-#define CHIP8_DEFAULT_CPF_8O  30   /* Octo .8o ROMs need more cycles/frame */
 
 /* Legacy alias */
 #define CHIP8_DEFAULT_HZ  CHIP8_DEFAULT_CPF
@@ -106,7 +105,7 @@ typedef struct Chip8Config {
     bool             quirk_shift;
     bool             quirk_jump;
     Chip8MachineType machine;
-    uint32_t         fg_argb;     /* on-pixel color  (default: Octo yellow) */
+    uint32_t         fg_argb;     /* on-pixel color  (default: white; Octo yellow for .8o) */
     uint32_t         bg_argb;     /* off-pixel color (default: black) */
     bool             no_shutdown; /* -no-shutdown */
 } Chip8Config;

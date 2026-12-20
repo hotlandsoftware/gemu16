@@ -42,7 +42,7 @@ static const MachineDef machine_defs[] = {
     { "atari400", "atari400", "6502", NULL, NULL, NULL, "ntsc", "16K", "keyboard,atari810" },
     { "atari400a", "atari400", "6502", NULL, NULL, NULL, "ntsc", "16K", "keyboard,atari810" },
     { "atari800", "atari400", "6502", NULL, NULL, NULL, "ntsc", "48K", "keyboard,atari810" },
-    { "dendy", "nes", "2a03", "rp2c02", "2a03", NULL, "dendy", NULL, "nes-controller" },
+    { "dendy", "nes", "ua6527p", "rp2c02", "2a03", NULL, "dendy", NULL, "nes-controller" },
     { "famicom", "nes", "2a03", "rp2c02", "2a03", NULL, "ntsc", NULL, "nes-controller" },
     { "kim1", "kim1", "6502", NULL, NULL, NULL, NULL, NULL, NULL },
     { "magicfly", "magicfly", "6502", NULL, "pcspk", NULL, NULL, NULL, NULL },
@@ -81,6 +81,7 @@ static const GemuDevDesc cpus[] = {
     {"6507", "MOS Technology 6507 (6502 with 13 address pins, no IRQ/NMI)"},
     {"2a03", "Ricoh 2A03 (6502-like, no decimal mode)"},
     {"2a07", "Ricoh 2A07 (PAL NES CPU/APU, no decimal mode)"},
+    {"ua6527p", "UMC UA6527P (Dendy CPU/APU, no decimal mode)"},
 };
 static const GemuDevDesc vgas[] = {
     { "rp2c02", "Ricoh RP2C02 (NES/Famicom PPU, 256x240 px, 64-colour palette) [working]" },
@@ -195,6 +196,7 @@ static bool parse_cpu(const char *name, MosCpuType *out) {
     if (strcmp(name, "6507") == 0) { *out = MOS_CPU_6507; return true; }
     if (strcmp(name, "2a03") == 0) { *out = MOS_CPU_2A03; return true; }
     if (strcmp(name, "2a07") == 0) { *out = MOS_CPU_2A07; return true; }
+    if (strcmp(name, "ua6527p") == 0) { *out = MOS_CPU_UA6527P; return true; }
     return false;
 }
 
@@ -269,11 +271,8 @@ static bool attach_device(MosConfig *cfg, bool *want_vt100, const char *name, bo
         return true;
     }
     /* Atari 2600 controllers: one per jack, left first. */
-    static const struct { const char *name; A2600Controller type; } a2600_devs[] = {
-        {"cx40", A2600_CTRL_CX40}, {"cx10", A2600_CTRL_CX10}, {"cx30", A2600_CTRL_CX30},
-    };
-    for (int d = 0; d < COUNT(a2600_devs); d++) {
-        if (strcmp(name, a2600_devs[d].name) != 0) continue;
+    A2600Controller a2600_dev = a26_controller_by_name(name);
+    if (a2600_dev != A2600_CTRL_NONE) {
         if (cfg->machine != MOS_MACHINE_ATARI2600) {
             gemu_err("gemu: -device %s is supported by atari2600 only\n", name);
             return false;
@@ -283,7 +282,7 @@ static bool attach_device(MosConfig *cfg, bool *want_vt100, const char *name, bo
             return false;
         }
         cfg->devices_none = false;
-        cfg->a2600_ports[cfg->n_a2600_ports++] = a2600_devs[d].type;
+        cfg->a2600_ports[cfg->n_a2600_ports++] = a2600_dev;
         return true;
     }
     if (strcmp(name, "fds") == 0) {

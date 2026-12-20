@@ -19,14 +19,14 @@ typedef struct A26Core {
     GemuDevice  *board, *cpu, *tia, *riot, *cart;
     /* T2: the 6507's bus, 13 bits */
     GemuSpace   *bus;
-    GemuMapping *rom_map[2];   /* the cartridge's ROM as plain memory (fast schemes) */
-    uint16_t     rom_bank;     /* bank[0] when rom_map[0] was pointed (F8/F6/F4) */
+    GemuMapping *rom_map[2];   /* the cartridge's ROM as plain memory (its fast path) */
+    const uint8_t *rom_at;     /* where rom_map[0] points (a26_cart_fast_rom()) */
     /* reads, writes: how each page is served (a2600_bus.c) */
     GemuSpaceCache cache;
     /* the CPU's reads without a call (a26_fast_refresh()): the ROM in
      * view's $1000-$1FFF, the pages marked in the CPU's direct[] */
     uint8_t     *view;
-    uint16_t     view_bank;    /* the bank view holds (banked schemes); 0xFFFF: none */
+    const uint8_t *view_at;    /* the a26_cart_fast_rom() view holds a copy of; NULL: none */
     /* T3: the 6507 runs the machine, in colour clocks (a26_exec_run()) */
     GemuExecutor *exec;
     uint32_t     run_start;    /* cpu.cycle_count when this run began */

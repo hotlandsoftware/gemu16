@@ -61,33 +61,9 @@ static void studio2_cpu_panic(Cdp1802 *cpu, const char *reason, void *ud) {
     gemu_exit(1);
 }
 
-/* ── Memory ──────────────────────────────────────────────────────────────── */
-
-/* The decode, for the monitor's view (the CPU goes through the bus). */
-static uint8_t studio2_decode(const RcaStudio2State *s, uint16_t addr) {
-    if (addr < 0x0400)
-        return s->rom[addr];
-    if (addr < 0x0800)
-        return s->cart_loaded ? s->cart[addr - 0x0400] : s->rom[addr];
-    if (addr >= 0x0C00 && addr < 0x1000 && s->cart_c00)
-        return s->cart[0x0800 + (addr - 0x0C00)];
-    return s->ram[addr & STUDIO2_RAM_MASK];
-}
-
-/* Monitor memory view: the decode is plain array lookups. */
-static bool studio2_mon_read(void *ud, uint64_t addr, uint8_t *val) {
-    if (addr > 0xffffu) return false;
-    *val = studio2_decode(ud, (uint16_t)addr);
-    return true;
-}
-
-static bool studio2_mon_write(void *ud, uint64_t addr, uint8_t val) {
-    RcaStudio2State *s = ud;
-    if (addr > 0xffffu || addr < 0x0800) return false;              /* ROM / cart */
-    if (addr >= 0x0C00 && addr < 0x1000 && s->cart_c00) return false; /* cart bank 2 */
-    s->ram[addr & STUDIO2_RAM_MASK] = val;
-    return true;
-}
+/* ── Monitor ─────────────────────────────────────────────────────────────── */
+/* Its memory view is the bus's (the core's default: the ROM, the cartridge,
+ * the RAM and its mirrors as the CPU sees them; writes to RAM only). */
 
 static void studio2_mon_cpu_state(void *ud, char *buf, size_t len) {
     cdp1802_format_state(((const RcaStudio2State *)ud)->cpu, buf, len);
@@ -421,8 +397,6 @@ static bool studio2_core_build(RcaStudio2State *s) {
 
 /* ── Lifecycle ───────────────────────────────────────────────────────────── */
 
-/* (As GEMU's: the ROMs go in before there's a monitor to tell, so its
- * info roms has none.) */
 static bool studio2_load_roms(RcaStudio2State *s, const RcaConfig *cfg) {
     for (int i = 0; i < cfg->n_roms; i++) {
         uint16_t addr = (uint16_t)cfg->roms[i].addr;
@@ -444,6 +418,7 @@ static bool studio2_load_roms(RcaStudio2State *s, const RcaConfig *cfg) {
             return false;
         }
         gemu_log("gemu-rca: %lu bytes @ 0x%04X  <- %s\n", (unsigned long)len, addr, cfg->roms[i].path);
+        gemu_monitor_register_rom(s->monitor, addr, len, cfg->roms[i].path);
     }
     return true;
 }
@@ -457,6 +432,15 @@ RcaStudio2State *rca_studio2_create(const RcaConfig *cfg) {
     memset(s->rom,  0xFF, sizeof(s->rom));
     memset(s->cart, 0xFF, sizeof(s->cart));
 
+    /* the monitor first: the ROMs register with it as they load */
+    GemuMonitor *mon = s->monitor = gemu_monitor_create();
+    if (!mon) {
+        rca_studio2_destroy(s);
+        return NULL;
+    }
+    gemu_monitor_set_screendump_cb(mon, studio2_screendump, s);
+    gemu_monitor_set_cpu_state_cb(mon, studio2_mon_cpu_state, s);
+
     /* 0x0000-0x07FF: s->rom; 0x0C00-0x0FFF: s->cart[0x0800+] (the clones
      * with ROM in the cartridge's bank) */
     if (!studio2_load_roms(s, cfg)) {
@@ -466,21 +450,6 @@ RcaStudio2State *rca_studio2_create(const RcaConfig *cfg) {
     if (cfg->cartridge_path)
         studio2_load_cart(s, cfg->cartridge_path);
 
-    GemuMonitor *mon = s->monitor = gemu_monitor_create();
-    if (!mon) {
-        rca_studio2_destroy(s);
-        return NULL;
-    }
-    gemu_monitor_set_screendump_cb(mon, studio2_screendump, s);
-    GemuMonMemory mem;
-    memset(&mem, 0, sizeof(mem));
-    mem.read = studio2_mon_read;
-    mem.write = studio2_mon_write;
-    mem.ud = s;
-    mem.addr_bits = 16;
-    mem.big_endian = true;
-    gemu_monitor_set_memory(mon, &mem);
-    gemu_monitor_set_cpu_state_cb(mon, studio2_mon_cpu_state, s);
     GemuMediaDevice cart;
     memset(&cart, 0, sizeof(cart));
     cart.name   = "cartridge";

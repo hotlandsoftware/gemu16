@@ -52,21 +52,44 @@ typedef struct {
 } MonCmdDef;
 
 
+static GemuMonCmd cmd_cont(GemuMonitor *, const char *);
+static GemuMonCmd cmd_stop(GemuMonitor *, const char *);
+static GemuMonCmd cmd_reset(GemuMonitor *, const char *);
+static GemuMonCmd cmd_quit(GemuMonitor *, const char *);
+static GemuMonCmd cmd_change(GemuMonitor *, const char *);
+static GemuMonCmd cmd_eject(GemuMonitor *, const char *);
+
+#ifdef GEMU_LITE
+/* GEMU Lite (the real-mode builds: see core/src/lite.c): what the menus
+ * use - Pause, Reset, Quit, the Blocks and Input menus - and no more. */
+static const MonCmdDef mon_cmds[] = {
+    { "change",      NULL,           "<device> <file>",
+      "insert/change media", cmd_change, 0 },
+    { "cont",        "c continue resume", "",
+      "resume emulation", cmd_cont, 0 },
+    { "device_add",  NULL,           "<driver>[,id=<id>][,bus=<port>] | help",
+      "plug in a device: input, or a drive", mon_cmd_device_add, NEED_PORTS },
+    { "device_del",  NULL,           "<id>",
+      "unplug a device", mon_cmd_device_del, NEED_PORTS },
+    { "eject",       NULL,           "<device>",
+      "eject media", cmd_eject, 0 },
+    { "quit",        "q",            "",
+      "quit the emulator", cmd_quit, 0 },
+    { "reset",       "system_reset", "[keys]",
+      "reset the machine ('reset keys' restores default input bindings)", cmd_reset, 0 },
+    { "stop",        "halt",         "",
+      "halt emulation", cmd_stop, 0 },
+};
+#else
 static GemuMonCmd cmd_help(GemuMonitor *, const char *);
 static GemuMonCmd cmd_info(GemuMonitor *, const char *);
 static GemuMonCmd cmd_cpu(GemuMonitor *, const char *);
-static GemuMonCmd cmd_cont(GemuMonitor *, const char *);
-static GemuMonCmd cmd_stop(GemuMonitor *, const char *);
 static GemuMonCmd cmd_step(GemuMonitor *, const char *);
-static GemuMonCmd cmd_reset(GemuMonitor *, const char *);
-static GemuMonCmd cmd_quit(GemuMonitor *, const char *);
 static GemuMonCmd cmd_break(GemuMonitor *, const char *);
 static GemuMonCmd cmd_rwatch(GemuMonitor *, const char *);
 static GemuMonCmd cmd_wwatch(GemuMonitor *, const char *);
 static GemuMonCmd cmd_watch(GemuMonitor *, const char *);
 static GemuMonCmd cmd_delete(GemuMonitor *, const char *);
-static GemuMonCmd cmd_change(GemuMonitor *, const char *);
-static GemuMonCmd cmd_eject(GemuMonitor *, const char *);
 static GemuMonCmd cmd_flip(GemuMonitor *, const char *);
 static GemuMonCmd cmd_screendump(GemuMonitor *, const char *);
 static GemuMonCmd cmd_x(GemuMonitor *, const char *);
@@ -248,6 +271,7 @@ static const MonCmdDef mon_cmds[] = {
     { "xp",          NULL,           "[/fmt] <addr> [count]",
       "examine physical memory (same as x on machines without an MMU)", cmd_x, NEED_MEM },
 };
+#endif
 
 #define N_CMDS (sizeof(mon_cmds) / sizeof(mon_cmds[0]))
 
@@ -284,6 +308,7 @@ static void unquote(const char *in, char *out, size_t out_len) {
     }
 }
 
+#ifndef GEMU_LITE
 /* The monitor running the current command, for symbol lookups. */
 static const GemuMonitor *cur_mon;
 
@@ -301,6 +326,7 @@ static bool parse_count(const char *s, uint64_t *out) {
     *out = strtoull(s, &end, 0);
     return *end == '\0';
 }
+#endif
 
 static bool word_in_list(const char *list, const char *word) {
     size_t wlen = strlen(word);
@@ -346,12 +372,14 @@ static MonAvail availability(const GemuMonitor *mon, const MonCmdDef *def) {
         return AVAIL_OK;
     if (!def->builtin)
         return AVAIL_UNSUPPORTED;
+#ifndef GEMU_LITE
     /* a core machine's spaces count as memory ("space:addr") */
     if ((def->needs & NEED_MEM) && !mon->has_mem && !mon_dev_has_spaces(mon))
         return AVAIL_UNSUPPORTED;
     if ((def->needs & NEED_MEM_WRITE) && !(mon->has_mem && mon->mem.write) &&
         !mon_dev_has_spaces(mon))
         return AVAIL_UNSUPPORTED;
+#endif
     if ((def->needs & NEED_MACHINE) && !mon->machine)
         return AVAIL_UNSUPPORTED;
     if ((def->needs & NEED_PORTS) && !mon->n_ports)
@@ -371,9 +399,13 @@ bool gemu_monitor_bind(GemuMonitor *mon, const char *name,
     if (!mon || !name || !fn) return false;
     const MonCmdDef *def = find_def(name);
     if (!def || strcasecmp(def->name, name) != 0) {
+#ifdef GEMU_LITE
+        return false;       /* (a machine's own command: not in GEMU Lite) */
+#else
         gemu_err("monitor: cannot bind '%s': not in the command table "
                  "(add it to mon_cmds[] in core/src/monitor_cmds.c)\n", name);
         return false;
+#endif
     }
     MonBinding *b = (MonBinding *)find_binding(mon, def);
     if (!b) {
@@ -391,6 +423,7 @@ bool gemu_monitor_bind(GemuMonitor *mon, const char *name,
 
 /* ── Dispatch ────────────────────────────────────────────────────────────── */
 
+#ifndef GEMU_LITE
 /* x/xp/peek/poke/memsave: the address is the first argument that isn't a
  * "/fmt"; with a core machine attached it may be "space:addr".  The chosen
  * view stands in for mon->mem while the command runs. */
@@ -437,6 +470,7 @@ static GemuMonCmd run_mem_cmd(GemuMonitor *mon, const MonCmdDef *def, const char
     mon->has_mem = had;
     return r;
 }
+#endif
 
 GemuMonCmd mon_dispatch(GemuMonitor *mon, const char *line) {
     char verb[64];
@@ -448,6 +482,13 @@ GemuMonCmd mon_dispatch(GemuMonitor *mon, const char *line) {
     size_t len = strlen(argbuf);
     while (len && isspace((unsigned char)argbuf[len - 1])) argbuf[--len] = '\0';
 
+#ifdef GEMU_LITE
+    const MonCmdDef *def = find_def(verb);
+    if (!def) {
+        mon_printf(mon, "%s: not available in GEMU Lite\n", verb);
+        return GEMU_MON_NONE;
+    }
+#else
     cur_mon = mon;
     const MonCmdDef *def = find_def(verb);
     if (!def) {
@@ -455,6 +496,7 @@ GemuMonCmd mon_dispatch(GemuMonitor *mon, const char *line) {
             mon_printf(mon, "unknown command '%s' (try 'help')\n", verb);
         return GEMU_MON_NONE;
     }
+#endif
 
     switch (availability(mon, def)) {
     case AVAIL_UNSUPPORTED:
@@ -466,11 +508,14 @@ GemuMonCmd mon_dispatch(GemuMonitor *mon, const char *line) {
 
     const MonBinding *b = find_binding(mon, def);
     if (b) return b->fn(mon, argbuf, b->ud);
+#ifndef GEMU_LITE
     if (def->needs & NEED_MEM)
         return run_mem_cmd(mon, def, argbuf);
+#endif
     return def->builtin(mon, argbuf);
 }
 
+#ifndef GEMU_LITE
 /* ── info ────────────────────────────────────────────────────────────────── */
 
 typedef struct {
@@ -753,6 +798,7 @@ static GemuMonCmd cmd_help(GemuMonitor *mon, const char *args) {
         mon_printf(mon, "\n'help <command>' describes one; 'help all' lists every command.\n");
     return GEMU_MON_NONE;
 }
+#endif
 
 /* ── Execution control ───────────────────────────────────────────────────── */
 
@@ -766,6 +812,7 @@ static GemuMonCmd cmd_stop(GemuMonitor *mon, const char *args) {
     return GEMU_MON_STOP;
 }
 
+#ifndef GEMU_LITE
 static GemuMonCmd cmd_step(GemuMonitor *mon, const char *args) {
     uint64_t count = 1;
     if (*args && (!parse_count(args, &count) || count == 0 || count > UINT32_MAX)) {
@@ -775,6 +822,7 @@ static GemuMonCmd cmd_step(GemuMonitor *mon, const char *args) {
     mon->last_step_count = (uint32_t)count;
     return GEMU_MON_STEP;
 }
+#endif
 
 static GemuMonCmd cmd_reset(GemuMonitor *mon, const char *args) {
     if (!*args) return GEMU_MON_RESET;
@@ -794,6 +842,14 @@ static GemuMonCmd cmd_quit(GemuMonitor *mon, const char *args) {
     return GEMU_MON_QUIT;
 }
 
+#ifdef GEMU_LITE
+/* (no breakpoints in GEMU Lite) */
+bool gemu_monitor_check_exec (GemuMonitor *mon, uint32_t addr) { (void)mon; (void)addr; return false; }
+bool gemu_monitor_check_read (GemuMonitor *mon, uint32_t addr) { (void)mon; (void)addr; return false; }
+bool gemu_monitor_check_write(GemuMonitor *mon, uint32_t addr) { (void)mon; (void)addr; return false; }
+bool gemu_monitor_has_exec_breakpoints(const GemuMonitor *mon) { (void)mon; return false; }
+bool gemu_monitor_has_mem_breakpoints (const GemuMonitor *mon) { (void)mon; return false; }
+#else
 /* ── Breakpoints ─────────────────────────────────────────────────────────── */
 
 static void recompute_bp_flags(GemuMonitor *mon) {
@@ -918,6 +974,7 @@ bool gemu_monitor_has_exec_breakpoints(const GemuMonitor *mon) {
 bool gemu_monitor_has_mem_breakpoints(const GemuMonitor *mon) {
     return mon && mon->has_mem_bp;
 }
+#endif
 
 /* ── Media ───────────────────────────────────────────────────────────────── */
 
@@ -1019,6 +1076,7 @@ static GemuMonCmd cmd_eject(GemuMonitor *mon, const char *args) {
     return do_eject(mon, "eject", dev);
 }
 
+#ifndef GEMU_LITE
 static GemuMonCmd cmd_flip(GemuMonitor *mon, const char *args) {
     const char *rest;
     GemuMediaDevice *dev = media_arg(mon, "flip", args, &rest);
@@ -1257,3 +1315,4 @@ static GemuMonCmd cmd_expire_password(GemuMonitor *mon, const char *args) {
     mon_printf(mon, "expire_password: VNC is not active\n");
     return GEMU_MON_NONE;
 }
+#endif

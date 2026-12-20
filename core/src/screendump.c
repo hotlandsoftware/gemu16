@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 typedef struct {
     const uint8_t  *px;
@@ -155,7 +156,7 @@ static bool dump(const char *path, const Picture *p) {
         return false;
     }
     const char *dot = strrchr(path, '.');
-    bool ok = dot && strcmp(dot, ".png") == 0 ? write_png(f, p, rgb) : write_ppm(f, p, rgb);
+    bool ok = dot && strcasecmp(dot, ".png") == 0 ? write_png(f, p, rgb) : write_ppm(f, p, rgb);
     ok &= !ferror(f);
     ok &= fclose(f) == 0;
     free(rgb);

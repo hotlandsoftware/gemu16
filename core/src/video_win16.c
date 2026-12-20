@@ -12,6 +12,8 @@
  * frame's colours are a logical palette of the window's, realized when it
  * draws, and the strips index it (DIB_PAL_COLORS); without one every colour
  * would be the nearest of the screen's 20 fixed ones.
+ *
+ * Windows 2 has no DIBs and no palettes: see blit_strip().
  */
 #include "gemu/video_win16.h"
 #include "gemu/console.h"
@@ -54,6 +56,12 @@ struct GemuVideoWin16 {
     int       strip_rows;
     int      *xmap;                /* xmap[dx]: the framebuffer column picture column dx shows */
     int       xmap_cap;
+#ifdef GEMU_WIN2
+    HDC       mdc;                 /* a memory DC with mono selected */
+    HBITMAP   mono, mono_old;      /* a strip's mask of one colour */
+    int       mono_w, mono_h;
+    uint8_t  *bits;                /* ... its bits, as SetBitmapBits takes them */
+#endif
     /* framebuffer area taken in but not drawn yet (x1 < 0: none) */
     int       pend_x0, pend_y0, pend_x1, pend_y1;
     bool    (*on_message)(void *ud, HWND, UINT, WPARAM, LPARAM, LRESULT *);
@@ -81,6 +89,98 @@ static int dest_of(int s, int dn, int sn) {
     return (int)(((long)s * dn + sn - 1) / sn);
 }
 
+#ifdef GEMU_WIN2
+/* Windows 2 has no DIBs, and a colour bitmap's bits are the display
+ * driver's own (planes on EGA and VGA ...); but a monochrome bitmap's are
+ * the same on every display, a bit a pixel, rows of whole WORDs, top row
+ * first.  So each colour of a strip is drawn as a mask of its pixels.  A
+ * monochrome bitmap blitted to the screen comes out in the text colour where
+ * its bits are 0, and the background colour where they're 1. */
+#define ROP_DSPDXAX 0x00E20746L     /* the brush where the source is 1, else the screen */
+
+/* The mask bitmap at least w x rows */
+static bool mono_ready(GemuVideoWin16 *v, int w, int rows) {
+    if (v->mono && v->mono_w >= w && v->mono_h >= rows) return true;
+    if (!v->mdc && !(v->mdc = CreateCompatibleDC(0))) return false;
+    if (v->mono) {
+        SelectObject(v->mdc, v->mono_old);
+        DeleteObject(v->mono);
+        v->mono = NULL;
+    }
+    free(v->bits);
+    unsigned bpr = ((unsigned)w + 15) / 16 * 2;
+    v->bits = malloc(bpr * (unsigned)rows);
+    v->mono = CreateBitmap(w, rows, 1, 1, NULL);
+    if (!v->bits || !v->mono) return false;
+    v->mono_old = SelectObject(v->mdc, v->mono);
+    v->mono_w = w;
+    v->mono_h = rows;
+    return true;
+}
+
+/* The strip's (cols x rows, bottom row first) pixels of colour c as the
+ * mask's 1s; false if there are none */
+static bool pack_mask(GemuVideoWin16 *v, int cols, int rows, unsigned stride, uint8_t c) {
+    unsigned bpr = ((unsigned)v->mono_w + 15) / 16 * 2;
+    bool any = false;
+    uint8_t *o = v->bits;
+    for (int r = 0; r < rows; r++, o += bpr) {
+        const uint8_t *in = v->strip + stride * (unsigned)(rows - 1 - r);
+        memset(o, 0, bpr);
+        for (int i = 0; i < cols; i++)
+            if (in[i] == c) {
+                o[i >> 3] |= (uint8_t)(0x80u >> (i & 7));
+                any = true;
+            }
+    }
+    if (any) SetBitmapBits(v->mono, (DWORD)bpr * rows, v->bits);
+    return any;
+}
+
+static COLORREF colour(const GemuVideoWin16 *v, unsigned c) {
+    return RGB(v->bmi.pal[c].rgbRed, v->bmi.pal[c].rgbGreen, v->bmi.pal[c].rgbBlue);
+}
+
+static void fill(HDC dc, int x, int y, int w, int h, COLORREF c) {
+    HBRUSH b = CreateSolidBrush(c), old = SelectObject(dc, b);
+    PatBlt(dc, x, y, w, h, PATCOPY);
+    SelectObject(dc, old);
+    DeleteObject(b);
+}
+
+/* Draw the strip at x, y: two colours (most machines GEMU16 runs in 640 KB)
+ * in one blit, the mask of colour 1 with the text and background colours
+ * set to the two; more, colour 0 first and each other colour's mask over it
+ * in a brush of that colour. */
+static void blit_strip(GemuVideoWin16 *v, HDC dc, int x, int y, int cols, int rows,
+                       unsigned stride) {
+    if (v->mask == 0) {
+        fill(dc, x, y, cols, rows, colour(v, 0));
+        return;
+    }
+    if (v->mask == 1) {
+        if (!pack_mask(v, cols, rows, stride, 1)) {
+            fill(dc, x, y, cols, rows, colour(v, 0));
+            return;
+        }
+        SetTextColor(dc, colour(v, 0));
+        SetBkColor(dc, colour(v, 1));
+        BitBlt(dc, x, y, cols, rows, v->mdc, 0, 0, SRCCOPY);
+        return;
+    }
+    fill(dc, x, y, cols, rows, colour(v, 0));
+    SetTextColor(dc, RGB(0, 0, 0));
+    SetBkColor(dc, RGB(255, 255, 255));
+    for (unsigned c = 1; c <= v->mask; c++) {
+        if (!pack_mask(v, cols, rows, stride, (uint8_t)c)) continue;
+        HBRUSH b = CreateSolidBrush(colour(v, c)), old = SelectObject(dc, b);
+        BitBlt(dc, x, y, cols, rows, v->mdc, 0, 0, ROP_DSPDXAX);
+        SelectObject(dc, old);
+        DeleteObject(b);
+    }
+}
+#endif
+
 /* Make sure the strip and xmap match the window; *remade if they changed
  * (all of the picture is to be drawn).  False if there's nothing to draw. */
 static bool picture_ready(GemuVideoWin16 *v, bool *remade) {
@@ -107,6 +207,9 @@ static bool picture_ready(GemuVideoWin16 *v, bool *remade) {
         v->xmap = p;
         v->xmap_cap = w;
     }
+#ifdef GEMU_WIN2
+    if (!mono_ready(v, w, rows)) return false;
+#endif
     for (int dx = 0; dx < w; dx++) v->xmap[dx] = (int)((long)dx * v->fb_w / w);
     v->strip_rows = rows;
     v->sc_x = x; v->sc_y = y; v->sc_w = w; v->sc_h = h;
@@ -138,6 +241,9 @@ static void draw_area(GemuVideoWin16 *v, HDC dc, int sx0, int sy0, int sx1, int 
             const uint8_t *in = v->fb[sy];
             for (int i = 0; i < cols; i++) out[i] = in[xmap[i]] & m;
         }
+#ifdef GEMU_WIN2
+        blit_strip(v, dc, v->sc_x + dx0, v->sc_y + y0, cols, rows, stride);
+#else
         if (v->hpal) {
             v->bmi_idx.h.biWidth  = stride;
             v->bmi_idx.h.biHeight = rows;
@@ -149,9 +255,17 @@ static void draw_area(GemuVideoWin16 *v, HDC dc, int sx0, int sy0, int sx1, int 
             SetDIBitsToDevice(dc, v->sc_x + dx0, v->sc_y + y0, cols, rows, 0, 0, 0, rows,
                               v->strip, (BITMAPINFO *)&v->bmi, DIB_RGB_COLORS);
         }
+#endif
     }
 }
 
+#ifdef GEMU_WIN2
+static HPALETTE select_hpal(GemuVideoWin16 *v, HDC dc, bool force_bg) {
+    (void)v; (void)dc; (void)force_bg;
+    return NULL;
+}
+static void unselect_hpal(HDC dc, HPALETTE old) { (void)dc; (void)old; }
+#else
 /* A palette screen: hpal made to hold bmi.pal's colours, if they've changed.
  * (With no palette to be had the colours are the nearest fixed ones.) */
 static void update_hpal(GemuVideoWin16 *v) {
@@ -212,6 +326,7 @@ static bool realize_and_redraw(GemuVideoWin16 *v, bool force_bg) {
     if (changed) InvalidateRect(v->hwnd, NULL, FALSE);
     return changed != 0;
 }
+#endif
 
 /* The whole client area: the picture and black bars around it. */
 static void paint(GemuVideoWin16 *v, HDC dc) {
@@ -366,11 +481,13 @@ LRESULT CALLBACK __export gemu_video_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPA
     case WM_SIZE:
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
+#ifndef GEMU_WIN2
     case WM_QUERYNEWPALETTE:         /* coming to the front: our colours first */
         return realize_and_redraw(v, false);
     case WM_PALETTECHANGED:          /* another window's palette: map to what's left */
         if ((HWND)wp != hwnd) realize_and_redraw(v, true);
         return 0;
+#endif
     }
     LRESULT result = 0;
     if (v->on_message && v->on_message(v->ud, hwnd, msg, wp, lp, &result))
@@ -387,7 +504,7 @@ static bool register_class(void) {
     wc.lpfnWndProc   = gemu_video_wndproc;
     wc.cbWndExtra    = sizeof(GemuVideoWin16 *);
     wc.hInstance     = gemu_win16_instance;
-    wc.hIcon         = LoadIcon(gemu_win16_instance, MAKEINTRESOURCE(1));
+    wc.hIcon         = GEMU_WIN16_ICON();
     wc.hCursor       = LoadCursor(NULL, IDC_ARROW);
     wc.lpszClassName = VIDEO_CLASS;
     /* (fails if another copy of GEMU has: classes are the program's, not the
@@ -426,11 +543,13 @@ GemuVideoWin16 *gemu_video_win16_create(const GemuVideoWin16Spec *spec) {
     v->bmi.h.biCompression = BI_RGB;
     v->bmi_idx.h = v->bmi.h;
     for (int i = 0; i < 256; i++) v->bmi_idx.idx[i] = (WORD)i;
+#ifndef GEMU_WIN2
     {
         HDC sdc = GetDC(NULL);
         v->palette_screen = (GetDeviceCaps(sdc, RASTERCAPS) & RC_PALETTE) != 0;
         ReleaseDC(NULL, sdc);
     }
+#endif
     v->pend_x1 = -1;
     v->width = spec->width;
     v->height = spec->height;
@@ -465,6 +584,14 @@ void gemu_video_win16_destroy(GemuVideoWin16 *v) {
         DestroyWindow(v->hwnd);
     }
     if (v->hpal) DeleteObject(v->hpal);
+#ifdef GEMU_WIN2
+    if (v->mdc) {
+        if (v->mono) SelectObject(v->mdc, v->mono_old);
+        DeleteDC(v->mdc);
+    }
+    if (v->mono) DeleteObject(v->mono);
+    free(v->bits);
+#endif
     free_fb(v);
     free(v->strip);
     free(v->xmap);

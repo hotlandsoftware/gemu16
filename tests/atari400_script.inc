@@ -145,16 +145,17 @@ static void a4_report(Atari400State *s, const char *tag) {
     for (int y = 0; y < ANTIC_FB_H; y++)
         for (int x = 0; x < ANTIC_FB_W; x++) ph = a4_hash(ph, A4_PX(s, x, y));
     snprintf(o, sizeof o, "%s f%llu l%d c%llu i%llu pc%04X a%02X x%02X y%02X p%02X s%02X "
-             "ram%08lX px%08lX nm%02X/%02X irq%02X/%02X kb%02X sk%02X t%04X,%04X,%04X "
+             "ram%08lX px%08lX nm%02X/%02X irq%02X/%02X kb%02X sk%02X t%04lX,%04lX,%04lX "
              "pia%02X,%02X dl%04X bk%02X ax%u cb%u ce%d w%d q%d/%d h%d g%d",
-             tag, (unsigned long long)s->frame, (int)s->line,
+             tag, (unsigned long long)s->frame, (int)s->antic.scanline,
              (unsigned long long)A4_CYCLES(s), (unsigned long long)A4_INSNS(s),
              s->cpu.PC, s->cpu.A, s->cpu.X, s->cpu.Y, s->cpu.P, s->cpu.SP,
              (unsigned long)rh, (unsigned long)ph, s->antic.nmien, s->antic.nmist,
              s->pokey.irqen, s->pokey.irq_pending, s->pokey.kbcode, s->pokey.skstat,
-             s->pokey.timer_count[0], s->pokey.timer_count[1], s->pokey.timer_count[2],
+             (unsigned long)s->pokey.timer_left[0], (unsigned long)s->pokey.timer_left[1],
+             (unsigned long)s->pokey.timer_left[2],
              s->pia.cra, s->pia.crb, s->antic.dlist, s->antic.colbk,
-             s->axlon_bank, s->cart_bank, s->cart_enabled, s->wsync,
+             s->axlon_bank, s->cart.bank, s->cart.enabled, s->antic.wsync,
              (int)s->keyq_head, (int)s->keyq_tail, (int)s->key_hold_frames,
              (int)s->key_gap_frames);
     line(o);
@@ -263,29 +264,29 @@ static void a4_runs(void) {
     a4_maxflash_report(s, "800mf");
     /* the cartridge out, and in: another one */
     char err[100];
-    CHECK(a400_cart_eject(s, err, sizeof err) == GEMU_MEDIA_OK_RESET);
+    CHECK(a400_cart_media_eject(s, err, sizeof err) == GEMU_MEDIA_OK_RESET);
     a400_reset(s);
     a4_frames(s, 12);
     a4_report(s, "800mf:ejected");
     a4_maxflash_report(s, "800mf:ejected");
     GemuMediaResult r;
-    QUIET(r = a400_cart_change(s, "A4CART.ROM", err, sizeof err));
+    QUIET(r = a400_cart_media_change(s, "A4CART.ROM", err, sizeof err));
     CHECK(r == GEMU_MEDIA_OK_RESET);
     a400_reset(s);
     a4_frames(s, 12);
     a4_report(s, "800mf:changed");
-    QUIET(r = a400_cart_change(s, "A4MF.CAR", err, sizeof err));
+    QUIET(r = a400_cart_media_change(s, "A4MF.CAR", err, sizeof err));
     CHECK(r == GEMU_MEDIA_OK_RESET);
     a400_reset(s);
     a4_frames(s, 12);
     a4_report(s, "800mf:again");
     a4_maxflash_report(s, "800mf:again");
     /* the disk out, and in */
-    CHECK(a400_floppy_eject(&s->drive[0], err, sizeof err) == GEMU_MEDIA_OK);
+    a400_drive_unload(&s->sio.drive[0]);
     a400_reset(s);
     a4_frames(s, 12);
     a4_report(s, "800mf:nodisk");
-    QUIET(r = a400_floppy_change(&s->drive[0], "A4DISK.ATR", err, sizeof err));
+    QUIET(r = a400_drive_change(&s->sio.drive[0], "A4DISK.ATR", err, sizeof err));
     CHECK(r == GEMU_MEDIA_OK);
     a400_reset(s);
     a4_frames(s, 12);

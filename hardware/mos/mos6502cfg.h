@@ -28,11 +28,12 @@ typedef enum {
     MOS_CPU_2A07,   /* Ricoh 2A07: PAL NES CPU/APU, no decimal mode */
     MOS_CPU_6501,   /* 6800-pinout predecessor; same ISA as 6502 */
     MOS_CPU_6507,   /* 28-pin 6502: 13 address pins (8 KB), no IRQ/NMI pins */
+    MOS_CPU_UA6527P, /* UMC UA6527P: the Dendy's 2A03 clone (NTSC APU, clock /15) */
 } MosCpuType;
 
 /* Give a CPU core the pin and ALU differences of a -cpu choice. */
 static inline void mos_cpu_apply(Mos6502 *cpu, MosCpuType type) {
-    cpu->decimal_disable = type == MOS_CPU_2A03 || type == MOS_CPU_2A07;
+    cpu->decimal_disable = type == MOS_CPU_2A03 || type == MOS_CPU_2A07 || type == MOS_CPU_UA6527P;
     cpu->addr_mask       = type == MOS_CPU_6507 ? 0x1FFFu : 0xFFFFu;
     cpu->no_int_pins     = type == MOS_CPU_6507;
 }
@@ -137,11 +138,11 @@ typedef struct MosConfig {
     A2600Controller a2600_ports[A2600_PORTS]; /* Atari 2600 left/right controller jacks */
     int             n_a2600_ports;
     bool            is_secam;    /* SECAM TV (Atari 2600: 8-colour palette) */
-    bool            is_pal;      /* PAL/Dendy: 312 lines, ~50 Hz frame rate */
-    bool            is_dendy;    /* Dendy Famiclone: NTSC-compatible PPU/APU within PAL 50 Hz */
+    bool            is_pal;      /* a PAL TV (also set for the Dendy): 312 lines, 50 Hz */
+    bool            is_dendy;    /* the Dendy Famiclone (the NES's timing: machine_nes.c's nes_regions) */
     bool            is_arcade;   /* NES-based arcade cabinet (VS. System) - coin-op, DIP switches */
     bool            devices_none; /* -device none: suppress default input devices */
-    const char     *machine_opts; /* -M NAME,OPTS: the OPTS */
+    const char     *machine_opts; /* -M NAME,OPTS: the OPTS (the NES's settings: machine_nes.c) */
     const char     *machine_name; /* the -M machine (an alias: its own name), NULL = the main one */
     bool            kim_keyboard; /* KIM-1: -device kim-keypad */
     bool            want_wozmon;  /* -device wozmon: WozMon patched into the KIM-1's ROM at $1AA0 */

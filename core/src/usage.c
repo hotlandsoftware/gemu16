@@ -35,6 +35,11 @@ void gemu_print_usage(const char *prog) {
     OPT("-display <type>",   "Display backend (use -display ? to list)");
     OPT("-scale N",          "Window scale factor");
     OPT("-D FILE",           "Write messages to FILE");
+#ifdef GEMU_LITE
+    OPT("--disable-warnings", "Don't show the Real Mode warning");
+#else
+    OPT("--disable-warnings", "Don't show start-up warnings");
+#endif
     OPT("-h, -help",         "Show this help");
 #undef OPT
 

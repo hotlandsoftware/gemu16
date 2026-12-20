@@ -278,6 +278,7 @@ void gemu_lines_free_all(GemuMachine *m) {
     }
 }
 
+#ifndef GEMU_LITE      /* (GEMU Lite has no save states: dev/state.c) */
 /* ── Save state: the outputs' levels; inputs follow from them ─────────────── */
 
 void gemu_lines_state_save(GemuMachine *m, GemuStateWriter *w) {
@@ -347,3 +348,4 @@ bad:
     gemu_machine_set_error(m, "state: the lines section is damaged");
     return false;
 }
+#endif

@@ -1,6 +1,6 @@
 #pragma once
 #include "mos6502cfg.h"
-#include "storage/fds.h"
+#include "fds.h"
 #include "mos6502.h"
 #include "rp2c02.h"
 #include "apu2a03.h"
@@ -10,6 +10,17 @@
 #include "input/snes_pad.h"
 #include <stdint.h>
 #include <stdbool.h>
+
+/* The board by region (machine_nes.c's nes_regions): its crystal, its PPU
+ * (the model and its divider of the crystal) and the CPU it comes with (the
+ * -cpu default; another one divides the same crystal by its own). */
+typedef struct NesRegion {
+    const char  *name;
+    uint32_t     master_hz;
+    Rp2c02Model  ppu;
+    uint8_t      ppu_div;
+    MosCpuType   cpu;
+} NesRegion;
 
 /* ── NES controller buttons (shift-register order: A comes out first) ─────── */
 #define NES_BTN_A      0x01u
@@ -69,6 +80,9 @@ typedef struct NesState {
     bool     kb_enabled;
 
     char           cart_path_buf[512]; /* path of currently loaded cartridge */
+    const NesRegion *region;          /* the board (cfg: tv="ntsc|pal|dendy|vs") */
+    uint32_t       cpu_hz;            /* its crystal / the CPU chip's divider (M2) */
+    uint8_t        dots_num, dots_den; /* PPU dots a CPU cycle: the two dividers' ratio */
     uint64_t       ppu_synced_cpu_cycle;
     uint64_t       apu_synced_cpu_cycle;   /* the APU, expansion audio and mapper counters */
     bool           apu_syncing;

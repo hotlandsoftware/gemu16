@@ -1,6 +1,6 @@
 /*
  * The Studio II, the Pecom 32/64 and Destroyer, 16-bit, against GEMU itself
- * (8f2d160, 64-bit Linux): rca_golden.inc is what GEMU reports for the runs
+ * (2cd32cf, 64-bit Linux): rca_golden.inc is what GEMU reports for the runs
  * and monitor sessions of rca_script.inc - memory, picture, registers,
  * flags, how many machine cycles and instructions went by, and what the
  * monitor says.  GEMU steps its CPU a machine cycle at a time with the
@@ -124,6 +124,10 @@ static void core_checks(void) {
     RcaPecom32State *p = rca_pecom32_create(&pc);
     uint8_t *snap = malloc(PECOM32_RAM1_SIZE), page[sizeof p->vis->page_ram];
     CHECK(p && snap);
+    /* the VIS at PAL: the display lines 44-259, 14 machine cycles a line */
+    CHECK(p->vis->t_predisplay == 43 * 14 && p->vis->t_display == 44 * 14 &&
+          cdp1869_display_end(p->vis) == 260 * 14 && cdp1869_next_edge(p->vis, 0) == 43 * 14 &&
+          cdp1869_next_edge(p->vis, 260 * 14) == PECOM32_MCYCLES_PER_FRAME);
     for (int i = 0; i < 30; i++) pecom_frame(p);
     gemu_machine_run_until(p->core->machine, gemu_machine_time(p->core->machine) + gemu_clocks(PECOM_MCYCLE_HZ, 1000));
     CHECK(p->frame_cycle >= 1000);
@@ -170,8 +174,9 @@ static void core_checks(void) {
     RcaConfig dc = rca_config(RCA_MACHINE_DESTROYER, RCA_VGA_CDP1869);
     RcaDestroyerState *d = rca_destroyer_create(&dc);
     CHECK(d);
-    CHECK(DESTROYER_MCYCLES_PER_FRAME == 8947 && DESTROYER_PREDISPLAY_CYCLE == 1234 &&
-          DESTROYER_DISPLAY_CYCLE == 1262 && destroyer_display_end_cycle(d->vis) == 7685 - 6194 / 4);
+    /* the VIS's beam on this board (emma02's countdown, turned around) */
+    CHECK(DESTROYER_MCYCLES_PER_FRAME == 8947 && d->vis->t_predisplay == 1234 &&
+          d->vis->t_display == 1262 && cdp1869_display_end(d->vis) == 8947 - (7685 - 6194));
     for (int i = 0; i < 30; i++) destroyer_frame(d);
     d->in1 = 0x12;
     gemu_machine_run_until(d->core->machine, gemu_machine_time(d->core->machine) + gemu_clocks(DESTROYER_MCYCLE_HZ, 3000));

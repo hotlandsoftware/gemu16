@@ -9,6 +9,7 @@
  */
 #include "../hardware/machine/chip8/machine_chip8.c"
 #include "gemu/dev/state.h"
+#include "octo.h"
 #include <stdarg.h>
 
 /* ── The parts of GEMU it's built without ────────────────────────────────── */
@@ -139,7 +140,7 @@ static int play(const char *path, int cpf, int g) {
  * another machine, which then goes on just as the first: timers, frames,
  * keys, the blocks of a program it wasn't loaded with. */
 static void state_checks(void) {
-    Chip8Config c = config("DEMO.8o", CHIP8_DEFAULT_CPF_8O), d = config("CHIP8.CH8", CHIP8_DEFAULT_CPF_8O);
+    Chip8Config c = config("DEMO.8o", OCTO_DEFAULT_CPF), d = config("CHIP8.CH8", OCTO_DEFAULT_CPF);
     Chip8Machine *a = chip8_machine_create(&c), *b = chip8_machine_create(&d);
     uint8_t *st;
     size_t n;
@@ -356,7 +357,7 @@ int main(void) {
     CHECK(f && fwrite(standin, 1, sizeof standin, f) == sizeof standin);
     fclose(f);
     int g = play("CHIP8.CH8", CHIP8_DEFAULT_CPF, 0);
-    g = play("DEMO.8o", CHIP8_DEFAULT_CPF_8O, g);
+    g = play("DEMO.8o", OCTO_DEFAULT_CPF, g);
     CHECK(g == sizeof golden / sizeof golden[0]);
     state_checks();
     remove("CHIP8.CH8");

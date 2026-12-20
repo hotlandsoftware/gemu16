@@ -145,7 +145,7 @@ bool gemu_terminal_open(const char *title, struct GemuMonitor *mon) {
         memset(&wc, 0, sizeof(wc));
         wc.lpfnWndProc   = gemu_terminal_wndproc;
         wc.hInstance     = gemu_win16_instance;
-        wc.hIcon         = LoadIcon(gemu_win16_instance, MAKEINTRESOURCE(1));
+        wc.hIcon         = GEMU_WIN16_ICON();
         wc.hCursor       = LoadCursor(NULL, IDC_ARROW);
         wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
         wc.lpszClassName = TERM_CLASS;

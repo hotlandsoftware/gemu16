@@ -5,6 +5,7 @@
  * input_dialog_win16.c: the machine waits while it's open.
  */
 #include "list_dialog_win16.h"
+#include "win16_dll.h"
 #include "gemu/gemu_display.h"
 #include <stdio.h>
 #include <string.h>
@@ -89,7 +90,8 @@ static int run(HWND owner, const char *title, const char *prompt, const char *ac
     else gemu_window_title(full, sizeof(full), title, false);
     snprintf(button, sizeof(button), "&%s", accept);
 
-    int cw = LOWORD(GetDialogBaseUnits()), ch = HIWORD(GetDialogBaseUnits());
+    int cw, ch;
+    gemu_win16_dialog_units(&cw, &ch);
     int m = cw, bw = 11 * cw, bh = ch * 7 / 4, w = COLUMNS * cw + 2 * m;
     int list_y = m + ch + 4, list_h = line ? ch * 3 / 2 : ROWS * ch + 2;
     int buttons_y = list_y + list_h + m;
@@ -98,7 +100,11 @@ static int run(HWND owner, const char *title, const char *prompt, const char *ac
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
     RECT r, o;
     SetRect(&r, 0, 0, w, h);
+#ifdef GEMU_WIN2
+    AdjustWindowRect(&r, style, FALSE);         /* (no extended styles) */
+#else
     AdjustWindowRectEx(&r, style, FALSE, WS_EX_DLGMODALFRAME);
+#endif
     int ww = r.right - r.left, wh = r.bottom - r.top;
     if (owner) GetWindowRect(owner, &o);        /* over the middle of the main window */
     else SetRect(&o, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
@@ -111,8 +117,13 @@ static int run(HWND owner, const char *title, const char *prompt, const char *ac
     ListDialog d;
     memset(&d, 0, sizeof(d));
     d.picked = -1;
+#ifdef GEMU_WIN2
+    d.hwnd = CreateWindow(CLASS_NAME, full, style,
+                          x, y, ww, wh, owner, 0, gemu_win16_instance, NULL);
+#else
     d.hwnd = CreateWindowEx(WS_EX_DLGMODALFRAME, CLASS_NAME, full, style,
                             x, y, ww, wh, owner, 0, gemu_win16_instance, NULL);
+#endif
     if (!d.hwnd) return -1;
     control(d.hwnd, "STATIC", prompt, SS_LEFT | SS_NOPREFIX, m, m, w - 2 * m, ch, -1);
     d.line = line;

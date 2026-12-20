@@ -40,6 +40,9 @@ typedef struct Apple1State {
     bool             quit_requested;
 } Apple1State;
 
+/* Whether address a is ROM (rom_map: a bit per address). */
+#define IS_ROM(s, a)   ((s)->rom_map[(uint16_t)(a) >> 3] >> ((a) & 7u) & 1u)
+
 Apple1State *apple1_create (const MosConfig *cfg);
 void         apple1_destroy(Apple1State *s);
 void         apple1_run    (Apple1State *s, const MosConfig *cfg);

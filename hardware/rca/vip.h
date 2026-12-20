@@ -4,7 +4,7 @@
 #include "cdp1869.h"
 #include "rca.h"
 #include "rca_common.h"
-#include "storage/tape.h"
+#include "vip_tape.h"
 #include "gemu/dev/space.h"
 
 /* ── COSMAC VIP machine state ────────────────────────────────────────────── */

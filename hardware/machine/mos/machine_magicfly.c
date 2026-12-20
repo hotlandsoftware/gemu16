@@ -646,9 +646,8 @@ static bool magicfly_core_build(MagicflyState *s) {
         gemu_err("magicfly: core machine: %s\n", why);
         return false;
     }
-    static const char *const variant[] = { "6502", "2a03", "2a07", "6501", "6507" };
     char cpu_opts[32];
-    snprintf(cpu_opts, sizeof cpu_opts, "variant=%s", variant[s->cfg->cpu]);
+    gemu_mos6502_variant_opts(cpu_opts, sizeof cpu_opts, s->cfg->cpu);
     bool ok = (c->board = gemu_device_add(c->machine, &magicfly_board_type, "board", NULL,
                                           set[0])) &&
               (c->cpu = gemu_device_add(c->machine, &gemu_mos6502_type, "cpu", NULL, cpu_opts));

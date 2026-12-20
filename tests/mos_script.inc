@@ -173,7 +173,7 @@ static void a1_report(Apple1State *s, const char *what, int frame) {
     char o[200];
     uint32_t h = 2166136261UL;
     const Mos6502 *c = s->cpu;
-    apple1_render_px(s->display, a1_pix, (frame & 1) != 0);
+    apple1_display_render_px(s->display, a1_pix, (frame & 1) != 0);
     for (unsigned i = 0; i < (unsigned)A1_FB_W * A1_FB_H; i++) h = mhash_byte(h, a1_pix[i]);
     for (unsigned a = 0; a < 0x1000; a++) h = mhash_byte(h, s->mem[a]);
     snprintf(o, sizeof o, "%-6s %4d %08lX at %2d,%2d %s key %02X PIA %02X %02X %02X %02X "

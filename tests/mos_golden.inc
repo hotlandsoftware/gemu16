@@ -1,4 +1,4 @@
-/* What GEMU itself (df4cd18: its own mos6502.c and machine_apple1.c, 64-bit
+/* What GEMU itself (2cd32cf: its own mos6502.c, machine_apple1.c and apple1/, 64-bit
  * Linux) says for tests/mos_script.inc: generated, do not edit. */
 "cpu v0  128 trace 9CCAD3F2 A08 X6B Y82 SP49 P24 PC48D6 cyc 1423 insn 315 irq0 nmi0",
 "cpu v0  256 trace 6F0F0B89 A0A X94 YBA SPE2 P38 PCDE5C cyc 2852 insn 654 irq0 nmi0",
@@ -131,7 +131,7 @@
 "(gemu) x 1ff0 16",
 "1ff0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
 "(gemu) x e000 4",
-"e000: 00 00 00 00",
+"e000: -- -- -- --",
 "(gemu) poke 2000 1",
 "poke: 0x2000 is not writable",
 "(gemu) poke 400 5a",
@@ -184,7 +184,7 @@
 "saved 8 bytes from 0x0300 to M.BIN",
 "=== M.BIN: 8 bytes, CRC 29EEC126",
 "(gemu) change tape NOFILE.BIN",
-"change: cannot open 'NOFILE.BIN': No such file or directory",
+"change: cannot read 'NOFILE.BIN': No such file or directory",
 "(gemu) change tape T.BIN",
 "apple1: tape loaded $0280-$0287 <- T.BIN",
 "(gemu) info block",

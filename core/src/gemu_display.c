@@ -21,7 +21,7 @@ void gemu_display_set_menu_key(const char *name) { menu_key_name = name; }
 const char *gemu_display_menu_key(void) { return menu_key_name; }
 void gemu_display_set_frame_skip(bool on) { frame_skip = on; }
 
-#ifndef GEMU_DOS     /* (DOS: ini_dos.c) */
+#if !defined(GEMU_DOS) && !defined(GEMU_WIN2)     /* (DOS, Windows 2: ini_dos.c) */
 bool gemu_ini_read(const char *section, const char *key, char *buf, int bufsz) {
     /* (a control character won't do for "not there": Windows trims those) */
     static const char none[] = "<none>";

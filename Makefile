@@ -13,6 +13,8 @@
 #   make realmode       the Windows programs for Windows 3.0's real mode
 #                       (win /r) and 8086 PCs, in bin/wr; not part of all
 #   make install-realmode  those, to $(WRDESTDIR) (default: ~/dosbox-x/GEMUWR)
+#   make win2           the Windows programs for Windows 2.x and Windows/386
+#                       2.x, in bin/w2; not part of all
 
 WATCOM  ?= /opt/watcom
 OWBIN   := $(WATCOM)/binl64
@@ -28,7 +30,9 @@ WINC := $(WATCOM)/h;$(WATCOM)/h/win
 INCS := -i=core/include -i=core/src -i=cpu/chip8 -i=cpu/rca -i=vga/rca -i=hardware/rca \
         -i=cpu/mos -i=hardware/mos -i=hardware/machine/mos -i=hardware/device -i=hardware \
         -i=vga/mos -i=hardware/mos/a2600 -i=hardware/machine/mos/a2600 -i=hardware/device/audio \
-        -i=audio -i=hardware/mos/nes -i=hardware/machine/mos/nes -i=hardware/device/cart
+        -i=audio -i=hardware/mos/nes -i=hardware/machine/mos/nes -i=hardware/device/cart \
+        -i=hardware/machine/chip8 -i=hardware/mos/a400 -i=hardware/machine/mos/apple1 \
+        -i=hardware/machine/mos/kim1 -i=hardware/machine/rca/vip
 # -ml: far code and data; -2: any CPU Windows 3.1 runs on; -zWs: Windows
 # prologues, callbacks finding their data segment through SS
 CFLAGS := -zq -ml -2 -za99 -wx -we -wcd=303 -ox $(INCS)
@@ -37,7 +41,7 @@ DOSFLAGS := $(CFLAGS) -bt=dos
 
 RCA_SRCS := cpu/rca/cdp1802.c cpu/rca/cdp1802_dev.c vga/rca/cdp1861.c vga/rca/cdp1861_dev.c \
             vga/rca/cdp1869.c vga/rca/cdp1869_dev.c hardware/device/input/rca_keyboard.c \
-            hardware/device/storage/tape.c hardware/device/audio/tone.c \
+            hardware/machine/rca/vip/vip_tape.c hardware/device/audio/tone.c \
             hardware/machine/rca/rca_common.c
 MOS_SRCS := cpu/mos/mos6502.c cpu/mos/mos6502_dev.c cpu/mos/mos6502_state.c \
             hardware/device/controller/pia6821.c \
@@ -49,15 +53,22 @@ OKI_SRCS := hardware/device/audio/okim6295.c hardware/device/audio/okim6295_stat
 A2600_SRCS := cpu/mos/mos6502_dis.c hardware/device/controller/m6532.c hardware/device/controller/m6532_state.c \
               hardware/device/audio/tia_sound.c vga/mos/tia.c vga/mos/tia_state.c \
               hardware/machine/mos/a2600/a2600_bus.c hardware/machine/mos/a2600/a2600_cart.c \
-              hardware/machine/mos/a2600/a2600_cart_state.c hardware/machine/mos/a2600/a2600_debug.c
+              hardware/machine/mos/a2600/a2600_cart_state.c hardware/machine/mos/a2600/a2600_debug.c \
+              hardware/machine/mos/a2600/a2600_input.c
 # The Atari 400/800: ANTIC/GTIA, POKEY, the PIA's state
 A400_SRCS := vga/mos/antic.c vga/mos/antic_state.c hardware/device/audio/pokey.c \
-             hardware/device/audio/pokey_state.c hardware/device/controller/pia6821_state.c
+             hardware/device/audio/pokey_state.c hardware/device/controller/pia6821_state.c \
+             hardware/machine/mos/a400/a400_cart.c hardware/machine/mos/a400/a400_sio.c
+# The Apple I's terminal and monitor, the KIM-1's panel, tape and monitor
+APPLE1_SRCS := hardware/machine/mos/apple1/apple1_term.c hardware/machine/mos/apple1/apple1_mon.c
+KIM1_SRCS := hardware/machine/mos/kim1/kim1_panel.c hardware/machine/mos/kim1/kim1_tape.c \
+             hardware/machine/mos/kim1/kim1_mon.c
 # The NES family: its PPU, APU, cartridge boards, FDS, pads
 NES_SRCS := vga/mos/rp2c02.c vga/mos/rp2c02_state.c audio/apu2a03.c audio/apu2a03_state.c \
             $(wildcard hardware/device/cart/*.c) \
-            hardware/device/storage/fds.c hardware/device/storage/fds_hle.c \
-            hardware/device/storage/fds_state.c hardware/device/input/snes_pad.c \
+            hardware/machine/mos/nes/fds.c hardware/machine/mos/nes/fds_hle.c \
+            hardware/machine/mos/nes/fds_state.c hardware/device/input/snes_pad.c \
+            hardware/machine/mos/nes/nes_vs.c \
             hardware/machine/mos/nes/nes_pins.c hardware/machine/mos/nes/nes_cheats.c \
             hardware/machine/mos/nes/nes_frontend.c hardware/machine/mos/machine_nes.c
 
@@ -65,12 +76,13 @@ NES_SRCS := vga/mos/rp2c02.c vga/mos/rp2c02_state.c audio/apu2a03.c audio/apu2a0
 # in its 8.3 builds): src/main.c built once per family with its HAVE_
 # define, the family's own sources, and of the shared ones (gemu16.lib)
 # what they use.  GEMU.EXE is the launcher (src/launcher.c).
-CHIP8_FAM_SRCS := src/chip8_setup.c cpu/chip8/chip8_cpu.c cpu/chip8/chip8_dev.c cpu/chip8/octo.c \
+CHIP8_FAM_SRCS := src/chip8_setup.c cpu/chip8/chip8_cpu.c cpu/chip8/chip8_dev.c hardware/machine/chip8/octo.c \
                   hardware/machine/chip8/machine_chip8.c
 RCA_FAM_SRCS := src/rca_setup.c $(RCA_SRCS) \
                 hardware/machine/rca/machine_vip.c hardware/machine/rca/machine_studio2.c \
                 hardware/machine/rca/machine_pecom.c hardware/machine/rca/machine_destroyer.c
 MOS_FAM_SRCS := src/mos_setup.c $(MOS_SRCS) $(OKI_SRCS) $(A2600_SRCS) $(A400_SRCS) $(NES_SRCS) \
+                $(APPLE1_SRCS) $(KIM1_SRCS) \
                 hardware/machine/mos/machine_atari400.c hardware/machine/mos/machine_atari2600.c \
                 hardware/machine/mos/machine_apple1.c hardware/machine/mos/machine_mos.c \
                 hardware/machine/mos/machine_kim1.c hardware/machine/mos/machine_magicfly.c \
@@ -95,14 +107,14 @@ HDRS := $(shell find core cpu hardware vga audio -name '*.h')
 MON_TEST_SRCS := core/src/monitor.c core/src/monitor_cmds.c core/src/monitor_dev.c \
                  core/src/monitor_input.c core/src/monitor_symbols.c core/src/screendump.c
 TEST_SRCS := tests/chip8_core.c cpu/chip8/chip8_cpu.c cpu/chip8/chip8_dev.c \
-             cpu/chip8/octo.c core/src/beeper.c core/src/memory.c core/src/tcg.c $(DEV_SRCS) \
+             hardware/machine/chip8/octo.c core/src/beeper.c core/src/memory.c core/src/tcg.c $(DEV_SRCS) \
              $(MON_TEST_SRCS)
 TEST_OBJS := $(TEST_SRCS:%.c=build/dos/%.obj)
 VIP_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/vip_core.c $(RCA_SRCS) core/src/state_pages.c core/src/beeper.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 RCA_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/rca_core.c $(RCA_SRCS) core/src/state_pages.c core/src/beeper.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
-MOS_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/mos_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c core/src/usage.c core/src/sha256.c hardware/romdb.c \
+MOS_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/mos_core.c $(MOS_SRCS) $(APPLE1_SRCS) core/src/state_pages.c core/src/args.c core/src/usage.c core/src/sha256.c hardware/romdb.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 GEN_TEST_OBJS := $(patsubst %.c,build/dos/%.obj,tests/mosgen_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c core/src/usage.c \
                  core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
@@ -112,7 +124,7 @@ MF_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/magicfly_core.c $(MOS_SRCS) cor
 FC_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/fiveclown_core.c $(MOS_SRCS) \
                 hardware/device/audio/okim6295_state.c core/src/state_pages.c \
                 core/src/args.c core/src/usage.c core/src/drive.c core/src/sha256.c hardware/romdb.c core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
-KIM_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/kim1_core.c $(MOS_SRCS) core/src/state_pages.c core/src/args.c core/src/usage.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
+KIM_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/kim1_core.c $(MOS_SRCS) $(KIM1_SRCS) core/src/state_pages.c core/src/args.c core/src/usage.c core/src/drive.c core/src/sha256.c hardware/romdb.c \
                  core/src/memory.c $(DEV_SRCS) $(MON_TEST_SRCS))
 A26_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/atari2600_core.c $(MOS_SRCS) \
                  $(filter-out %/tia_sound.c,$(A2600_SRCS)) hardware/device/audio/tia_sound.c \
@@ -131,7 +143,7 @@ NES_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/nes_core.c $(MOS_SRCS) \
 NCART_TEST_OBJS := $(patsubst %.c,build/%.obj,tests/nes_cart.c $(wildcard hardware/device/cart/*.c) \
                    core/src/memory.c $(DEV_SRCS))
 
-.PHONY: all dos realmode install-dos install-realmode check check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 check-atari400 check-nes check-nes_cart check-snes_pad install clean
+.PHONY: all dos realmode win2 install-dos install-realmode check check-chip8 check-vip check-rca check-mos check-mosgen check-kim1 check-magicfly check-fiveclown check-atari2600 check-atari400 check-nes check-nes_cart check-snes_pad install clean
 .DELETE_ON_ERROR:
 all: bin/GEMU.EXE $(CORES) dos
 
@@ -366,7 +378,13 @@ install-dos: dos
 # Windows 3.0 runs in on an 8088 or 8086), GEMU_REALMODE defined, and not
 # marked protected mode only (no wrc -t).  The same objects' flags as
 # Windows' (above): build/wr/X.obj gets what build/X.obj does.
-WR_FLAGS := $(subst -2 ,-0 ,$(CFLAGS)) -bt=windows -zWs -dGEMU_REALMODE
+WR_FLAGS := $(subst -2 ,-0 ,$(CFLAGS)) -bt=windows -zWs -dGEMU_REALMODE -dGEMU_LITE
+# GEMU Lite (core/src/lite.c): in 640 KB, without the monitor's commands and
+# window, save states, screenshots, drives and the ROM database - these
+# left out, lite.c's stand-ins in their place.
+LITE_OUT := core/src/monitor_dev.c core/src/monitor_symbols.c core/src/monitor_win16.c \
+            core/src/screendump.c core/src/drive.c hardware/romdb.c core/src/sha256.c
+WR_SHARED_SRCS := $(filter-out $(LITE_OUT),$(SHARED_SRCS)) core/src/lite.c
 wr = $(patsubst build/%,build/wr/%,$(1))
 $(call wr,$(MON_OBJS) $(RCA_MACHINE_OBJS)): WR_FLAGS += -zc -zt=32
 $(call wr,$(CORE_ZC_OBJS)): WR_FLAGS += -zc
@@ -381,7 +399,7 @@ build/wr/src/main_%.obj: src/main.c src/machines.inc $(HDRS) Makefile
 	@mkdir -p $(dir $@)
 	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(WR_FLAGS) -dHAVE_$(shell echo $* | tr a-z A-Z) -fo=$@ $<
 build/wr/src/launcher.obj: src/machines.inc
-build/wr/gemu16.lib: $(SHARED_SRCS:%.c=build/wr/%.obj)
+build/wr/gemu16.lib: $(WR_SHARED_SRCS:%.c=build/wr/%.obj)
 	rm -f $@
 	printf '+%s\n' $^ > build/wr/gemu16.lbc
 	$(OWBIN)/wlib -q -n $@ @build/wr/gemu16.lbc
@@ -414,6 +432,55 @@ install-realmode: realmode
 	mkdir -p $(WRDESTDIR)
 	cp bin/wr/GEMU.EXE $(WR_CORES) tests/data/chip8/DEMO.8O tests/data/chip8/BEEP.8O \
 	   tests/data/rca/VIPDEMO.BIN $(WRDESTDIR)/
+
+# ── Windows 2 (bin/w2) ───────────────────────────────────────────────────────
+# Windows 2.x (and Windows/386 2.x, which runs Windows programs in real mode
+# too): the real-mode programs again, GEMU_WIN2 defined as well, for what
+# Windows 2 hasn't got (no DIBs or palettes, ChangeMenu for menus, LoadModule
+# for WinExec ...).  Linked as wlink's "windows2" (expects Windows 2.0, so
+# 2.x loads it), with:
+# - -fpc: floating point by library calls, not the 8087 emulator, WIN87EM.DLL,
+#   which came with Windows 3.0;
+# - core/src/win2_crt.obj: what the C library imports from Windows 3.0;
+# - core/src/ini_dos.c: GEMU.INI read and written by GEMU, beside the program
+#   (Windows 2 has only WIN.INI's GetProfileString);
+# - no resources: Windows 2's icons aren't 3.0's, the only resource there is.
+W2_FLAGS := $(subst -2 ,-0 ,$(CFLAGS)) -bt=windows -zWs -dGEMU_REALMODE -dGEMU_LITE -dGEMU_WIN2 -fpc
+w2 = $(patsubst build/%,build/w2/%,$(1))
+$(call w2,$(MON_OBJS) $(RCA_MACHINE_OBJS)): W2_FLAGS += -zc -zt=32
+$(call w2,$(CORE_ZC_OBJS)): W2_FLAGS += -zc
+W2_CORES := bin/w2/GCCHIP8.EXE bin/w2/GCRCA.EXE
+W2_SHARED_SRCS := $(WR_SHARED_SRCS) core/src/ini_dos.c
+win2: bin/w2/GEMU.EXE $(W2_CORES)
+
+build/w2/%.obj: %.c $(HDRS) Makefile
+	@mkdir -p $(dir $@)
+	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(W2_FLAGS) -fo=$@ $<
+build/w2/src/main_%.obj: src/main.c src/machines.inc $(HDRS) Makefile
+	@mkdir -p $(dir $@)
+	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(W2_FLAGS) -dHAVE_$(shell echo $* | tr a-z A-Z) -fo=$@ $<
+build/w2/src/launcher.obj: src/machines.inc
+build/w2/gemu16.lib: $(W2_SHARED_SRCS:%.c=build/w2/%.obj)
+	rm -f $@
+	printf '+%s\n' $^ > build/w2/gemu16.lbc
+	$(OWBIN)/wlib -q -n $@ @build/w2/gemu16.lbc
+# link_w2(EXE, module name, description, objects): link_wr's, for Windows 2
+define link_w2
+	@mkdir -p bin/w2
+	{ echo "system windows2"; echo "name $(1)"; \
+	  echo "option quiet, map=build/w2/$(2).map, modname=$(2)"; \
+	  echo "option description '$(3)'"; \
+	  echo "option stack=16384, heapsize=4096"; \
+	  printf 'file %s\n' build/w2/core/src/win2_crt.obj $(4); \
+	  echo "library build/w2/gemu16.lib"; } > build/w2/$(2).lnk
+	$(OWBIN)/wlink @build/w2/$(2).lnk
+endef
+bin/w2/GEMU.EXE: build/w2/src/launcher.obj build/w2/core/src/win2_crt.obj build/w2/gemu16.lib
+	$(call link_w2,$@,GEMU,GEMU - Generic EMUlator,build/w2/src/launcher.obj)
+bin/w2/GCCHIP8.EXE: build/w2/src/main_chip8.obj $(CHIP8_FAM_SRCS:%.c=build/w2/%.obj) build/w2/core/src/win2_crt.obj build/w2/gemu16.lib
+	$(call link_w2,$@,GCCHIP8,GEMU core: CHIP-8,$(filter-out %/win2_crt.obj,$(filter %.obj,$^)))
+bin/w2/GCRCA.EXE: build/w2/src/main_rca.obj $(WR_RCA_SRCS:%.c=build/w2/%.obj) build/w2/core/src/win2_crt.obj build/w2/gemu16.lib
+	$(call link_w2,$@,GCRCA,GEMU core: RCA COSMAC,$(filter-out %/win2_crt.obj,$(filter %.obj,$^)))
 
 # ── MS-DOS (bin/dos) ─────────────────────────────────────────────────────────
 # The same programs, the same sources but for the platform's (core/src/*_dos.c

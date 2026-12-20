@@ -44,6 +44,7 @@ static void print_usage(const GemuArgsDef *def) {
 #endif
     gemu_out("  %-16s Window scale factor\n", "-scale N");
     gemu_out("  %-16s Draw every frame, even when running behind\n", "--no-frame-skips");
+#ifndef GEMU_LITE
     if (def->block_devices) {
         gemu_out("  %-16s Block device, QEMU syntax (file=,if=,bus=,unit=,index=,\n"
                  "  %-16s media=disk|cdrom,readonly=,snapshot=,format=raw,id=)\n", "-drive OPTS", "");
@@ -53,11 +54,22 @@ static void print_usage(const GemuArgsDef *def) {
         gemu_out("  %-16s Discard all disk writes on exit (snapshot=on everywhere)\n", "-snapshot");
         gemu_out("  %-16s Leave out the machine's default drives (QEMU syntax)\n", "-nodefaults");
     }
+#endif
     gemu_out("  %-16s Pause/halt instead of exiting on monitor shutdown\n", "-no-shutdown");
+#ifdef GEMU_LITE
+    gemu_out("  %-16s Start paused (Machine > Pause runs it)\n", "-S");
+    gemu_out("  %-16s Name the VM: window title becomes \"GEMU (NAME)\"\n", "-name NAME");
+#else
     gemu_out("  %-16s Start paused; \"cont\" runs, \"step N\" runs N instructions\n", "-S");
     gemu_out("  %-16s Name the VM: window title becomes \"GEMU (NAME)\"\n", "-name NAME");
     gemu_out("  %-16s Monitor: stdio | vc | none (use -monitor ? for details)\n", "-monitor SPEC");
+#endif
     gemu_out("  %-16s Write messages to FILE\n", "-D FILE");
+#ifdef GEMU_LITE
+    gemu_out("  %-16s Don't show the Real Mode warning\n", "--disable-warnings");
+#else
+    gemu_out("  %-16s Don't show start-up warnings\n", "--disable-warnings");
+#endif
     gemu_out("  %-16s Show this help\n", "-h, -help");
     if (def->extra_help && def->extra_help[0])
         gemu_out("%s", def->extra_help);
@@ -191,11 +203,14 @@ bool gemu_args_parse(int argc, char **argv,
     static const char *const with_value[] = { "-M", "-cpu", "-vga", "-accel", "-display", "-scale", "-name",
                                           "-monitor" };
     *rem_argc = 0;
+#ifndef GEMU_LITE         /* (GEMU Lite: no drives - core/src/lite.c) */
     if (def->block_devices && def->block_own_images) gemu_drive_set_own_images();
+#endif
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = NULL;
 
+#ifndef GEMU_LITE
         /* ── Block devices (QEMU's -drive and its legacy shorthands) ── */
         if (def->block_devices) {
             static const struct {
@@ -242,6 +257,7 @@ bool gemu_args_parse(int argc, char **argv,
                 continue;
             }
         }
+#endif
 
         for (size_t k = 0; k < GEMU_ARRAY_LEN(with_value); k++)
             if (strcmp(a, with_value[k]) == 0) {

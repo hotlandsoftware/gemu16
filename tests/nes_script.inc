@@ -320,6 +320,7 @@ static void ns_runs(void) {
     ns_session(s, "pal", 0);
     nes_core_destroy(s);
     c = ns_config("NSNROM.NES");
+    c.cpu = MOS_CPU_UA6527P;              /* the Dendy's (its machine's -cpu) */
     c.is_pal = c.is_dendy = true;
     s = ns_new(&c);
     ns_session(s, "dendy", 0);

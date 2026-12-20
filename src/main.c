@@ -90,7 +90,27 @@ static void machine_spec_name(const char *spec, char *out, size_t out_sz) {
 
 /* ── Entry point ─────────────────────────────────────────────────────────── */
 
+#ifdef GEMU_LITE
+void gemu_lite_warning(void);                 /* core/src/lite.c */
+#endif
+
 static int gemu_main(int argc, char *argv[]) {
+    /* --disable-warnings: taken out here, so no machine sees it (GEMU's) */
+    bool warnings = true;
+    for (int i = 1; i < argc; i++)
+        if (strcmp(argv[i], "--disable-warnings") == 0) {
+            warnings = false;
+            memmove(&argv[i], &argv[i + 1], (size_t)(argc - i) * sizeof(*argv));  /* and the NULL */
+            argc--;
+            i--;
+        }
+#ifdef GEMU_LITE
+    /* GEMU Lite: real mode (core/src/lite.c) */
+    if (warnings) gemu_lite_warning();
+#else
+    (void)warnings;
+#endif
+
     /* -D FILE: taken out here, so no machine sees it */
     for (int i = 1; i < argc; i++)
         if (strcmp(argv[i], "-D") == 0) {
@@ -114,6 +134,17 @@ static int gemu_main(int argc, char *argv[]) {
             machine_name = argv[i + 1];
             break;
         }
+
+    /* -display ? without -M: the displays this core's machines take.  They
+     * all share one family parser, which lists them and exits. */
+    if (!machine_name && N_MACHINES > 0)
+        for (int i = 1; i < argc - 1; i++)
+            if (strcmp(argv[i], "-display") == 0 &&
+                (strcmp(argv[i + 1], "?") == 0 || strcmp(argv[i + 1], "help") == 0)) {
+                char *list[4];
+                list[0] = argv[0]; list[1] = argv[i]; list[2] = argv[i + 1]; list[3] = NULL;
+                return MACHINES[0].fn(3, list);
+            }
 
     if (!machine_name) {
         gemu_print_usage(argv[0]);

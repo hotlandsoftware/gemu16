@@ -24,3 +24,8 @@ bool gemu_win16_speaker_open(void);
 void gemu_win16_speaker_play(unsigned hz, unsigned ms);
 void gemu_win16_speaker_stop(void);
 void gemu_win16_speaker_close(void);
+
+/* The dialog base units: the system font's average character width and
+ * height, which dialogs are laid out in (GetDialogBaseUnits(), which
+ * Windows 2 hasn't got, measures the font there). */
+void gemu_win16_dialog_units(int *cw, int *ch);

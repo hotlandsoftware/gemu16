@@ -513,6 +513,7 @@ void gemu_sched_rebuild_heap(GemuMachine *m) {
             heap_push(s, t);
 }
 
+#ifndef GEMU_LITE      /* (GEMU Lite has no save states: dev/state.c) */
 /* ── Save state ───────────────────────────────────────────────────────────── */
 
 void gemu_sched_state_save(GemuMachine *m, GemuStateWriter *w) {
@@ -648,6 +649,8 @@ bool gemu_sched_state_load(GemuMachine *m, GemuStateReader *r, bool apply, unsig
     return true;
 }
 #undef BAD
+
+#endif
 
 /* ── Real-time pacing ─────────────────────────────────────────────────────── */
 

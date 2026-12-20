@@ -12,7 +12,7 @@
 #include "nes_frontend.h"
 #include "gemu/dev/screen.h"
 #include "gemu/util.h"
-#include "storage/fds.h"
+#include "fds.h"
 #include "gemu/screendump.h"
 #include "gemu/gemu_display.h"
 #include "gemu/audio_out.h"

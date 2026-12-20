@@ -45,6 +45,10 @@ typedef struct RcaVipCore {
 } RcaVipCore;
 
 #define VIP_MCYCLE_HZ CDP1802_MCYCLES_PER_SEC
+/* With a VIS (-vga cdp1869): PAL, 312 lines of 14 of the CPU's machine cycles */
+#define VIP_CDP1869_MCYCLES_PER_FRAME (CDP1869_PAL_LINES * 14u)
+/* this board's interrupt: machine cycle 2 of the VIS's line 2 */
+#define VIP_CDP1869_IRQ_CYCLE (2u * 14u + 2u)
 #define VIP_TONE_HZ   250
 
 static const uint32_t vip_vdc_palette[2] = { 0xFF100080UL, 0xFFFFFFFFUL };
@@ -202,7 +206,7 @@ static unsigned vip_run_span(RcaVipState *s, unsigned n) {
         uint32_t k = s->tape.playing ? s->tape.next_toggle - s->cpu->cycle_count : 1;
         if (k < n) n = (unsigned)k;
     }
-    return s->vdc ? cdp1861_run(s->vdc, s->cpu, n) : cdp1869_run(s->vis, s->cpu, n);
+    return s->vdc ? cdp1861_run(s->vdc, s->cpu, n) : cdp1869_run(s->vis, s->cpu, n, VIP_CDP1869_IRQ_CYCLE);
 }
 
 /* With breakpoints, a machine cycle at a time, as GEMU's always goes, to
@@ -388,6 +392,8 @@ static bool vip_core_build(RcaVipState *s) {
         s->vdc = c->vdc ? gemu_cdp1861(c->vdc) : NULL;
         s->vis = c->vis ? gemu_cdp1869(c->vis) : NULL;
         rca_sound_init(&s->snd, c->machine, c->tone, s->cpu, VIP_TONE_HZ);
+        if (s->vis)
+            cdp1869_set_timing(s->vis, false, VIP_CDP1869_MCYCLES_PER_FRAME);   /* PAL */
         Cdp1802 *cpu = s->cpu;
         cpu->mem      = s->mem;
         cpu->q_out    = vip_q_out;
@@ -609,7 +615,7 @@ static void vip_frame(RcaVipState *s) {
     if (rca_vip_has_keypad(s->cfg))
         for (int k = 0; k < 16; k++) if (s->keys[k]) { s->key_down = k; break; }
     s->hold_c = s->boot && !s->mem[0];
-    unsigned n = s->vis ? CDP1869_MCYCLES_PER_FRAME : CDP1861_MCYCLES_PER_FRAME;
+    unsigned n = s->vis ? VIP_CDP1869_MCYCLES_PER_FRAME : CDP1861_MCYCLES_PER_FRAME;
     gemu_machine_run_until(c->machine, gemu_machine_time(c->machine) + gemu_clocks(VIP_MCYCLE_HZ, n));
     rca_sound_frame(&s->snd, n, VIP_MCYCLE_HZ);
     gemu_screen_frame_begin(c->screen);

@@ -8,6 +8,15 @@
 #include <string.h>
 
 #define CMD_FIRST  0x1000          /* menu command ids start here */
+
+/* Windows 2 has neither AppendMenu nor DeleteMenu nor CreatePopupMenu: its
+ * ChangeMenu does what the first two do (and goes on in 3.x for them), and
+ * a drop-down is any menu. */
+#ifdef GEMU_WIN2
+#define AppendMenu(m, flags, id, text) ChangeMenu(m, 0, text, id, (flags) | MF_APPEND)
+#define DeleteMenu(m, pos, flags)      ChangeMenu(m, pos, NULL, 0, (flags) | MF_DELETE)
+#define CreatePopupMenu()              CreateMenu()
+#endif
 #define MAX_TOPS   16
 
 /* Copied out of the model so the model can be freed right after building. */

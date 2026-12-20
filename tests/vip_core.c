@@ -1,5 +1,5 @@
 /*
- * The COSMAC VIP, 16-bit, against GEMU itself (2ffcb42, 64-bit Linux):
+ * The COSMAC VIP, 16-bit, against GEMU itself (2cd32cf, 64-bit Linux):
  * vip_golden.inc is what GEMU reports for the programs, keys and tapes of
  * vip_script.inc - memory, picture, registers, flags and how many machine
  * cycles and instructions went by.  GEMU steps its CPU a machine cycle at a

@@ -1,6 +1,7 @@
 /*
- * (GEMU16) GEMU.INI for the DOS programs: beside the program (the core,
- * GCMOS.EXE ...), as Windows' GetPrivateProfileString() and
+ * (GEMU16) GEMU.INI for the DOS programs, and Windows 2's (which has only
+ * WIN.INI's functions): beside the program (the core, GCMOS.EXE ...), as
+ * Windows 3's GetPrivateProfileString() and
  * WritePrivateProfileString() have it in the Windows directory - the same
  * file, [section] and key=value lines, names in either case.
  */

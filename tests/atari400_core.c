@@ -6,7 +6,9 @@
  * stand-in OS, and what the monitor says.  Then GEMU's own checks of the
  * core machine (tests/atari400_core.c there: save states - in files here,
  * as with Axlon's banks a state is over 1 MB - the scheduler's frames, the
- * screen, settings refused), and the cycle count going round 2^32.  A
+ * screen, settings refused, the monitor's view of the bus, ANTIC's text
+ * rows, POKEY's timers, ANTIC's beam, the Maxflash cartridge), and the
+ * cycle count going round 2^32.  A
  * Windows program (the Axlon banks are a megabyte): it writes OUT.TXT and
  * ends Windows (tests/run_win.sh).
  */
@@ -174,7 +176,7 @@ static bool same_machine(const Atari400State *a, const Atari400State *b) {
            mos6502_cycles(&a->cpu) == mos6502_cycles(&b->cpu) && same_ram(a, b) &&
            !memcmp(&a->pokey, &b->pokey, sizeof a->pokey) &&
            a->antic.nmien == b->antic.nmien && a->antic.dlist == b->antic.dlist &&
-           same_picture(a, b) && a->axlon_bank == b->axlon_bank && a->cart_bank == b->cart_bank &&
+           same_picture(a, b) && a->axlon_bank == b->axlon_bank && a->cart.bank == b->cart.bank &&
            same_axlon(a, b);
 }
 
@@ -183,9 +185,10 @@ static bool same_but_time(const Atari400State *a, const Atari400State *b, uint64
     return a->cpu.PC == b->cpu.PC && a->cpu.A == b->cpu.A && a->cpu.X == b->cpu.X &&
            a->cpu.Y == b->cpu.Y && a->cpu.SP == b->cpu.SP && a->cpu.P == b->cpu.P &&
            mos6502_cycles(&b->cpu) - mos6502_cycles(&a->cpu) == d &&
-           b->frame_start - a->frame_start == d && a->line == b->line && a->frame == b->frame &&
-           same_ram(a, b) && !memcmp(&a->pokey, &b->pokey, sizeof a->pokey) &&
-           same_picture(a, b) && a->cart_bank == b->cart_bank;
+           b->line_end - a->line_end == d && a->antic.scanline == b->antic.scanline &&
+           a->frame == b->frame && same_ram(a, b) &&
+           !memcmp(&a->pokey, &b->pokey, sizeof a->pokey) &&
+           same_picture(a, b) && a->cart.bank == b->cart.bank;
 }
 
 static void core_checks(void) {
@@ -203,6 +206,40 @@ static void core_checks(void) {
     CHECK(A400_RAM(s, 0x2000 + 40) == 0x30 && A400_RAM(s, 0x2000 + 86) == 0x5C);
     CHECK(A400_RAM(s, 0x2050) == 0x11 && A400_RAM(s, 0x2051) == 0xA5 && A400_RAM(s, 0x2052) == 0x5A);
     CHECK(A400_RAM(s, 0x2054) == 0x01 && A400_RAM(s, 0x2000 + 120) == 1);
+    /* the monitor's view is the bus's, without its side effects: the same
+     * bytes outside open bus and the I/O pages (the cartridge, Axlon's
+     * bank, the OS), none inside; writes to RAM and Axlon's bank only */
+    {
+        uint8_t bank0 = s->axlon_bank, keep, v;
+        uint32_t at4 = 4UL * A400_AXLON_BANK_SIZE;
+        bool same_view = true;
+        a400_write(0xCFFF, 5, s);                    /* an Axlon bank in the window */
+        for (uint32_t addr = 0; addr < 0x10000UL; addr++) {
+            bool none = addr >= 0xC000u && addr < 0xD800u;   /* open bus, I/O */
+            bool got = a400_mon_read(s, addr, &v);
+            if (none ? got : !got || v != a400_read((uint16_t)addr, s)) same_view = false;
+        }
+        CHECK(same_view && s->axlon_bank == 5);
+        keep = s->axlon_ram[at4];
+        CHECK(a400_mon_write(s, 0x2000, A400_RAM(s, 0x2000)) && a400_mon_write(s, 0x4000, 0x5A));
+        CHECK(s->axlon_ram[at4] == 0x5A);
+        s->axlon_ram[at4] = keep;
+        CHECK(!a400_mon_write(s, 0xA000, 0) && !a400_mon_write(s, 0xD800, 0) &&
+              !a400_mon_write(s, 0xD400, 0) && !a400_mon_write(s, 0xCFFF, 0));
+        CHECK(s->axlon_bank == 5);                   /* the monitor's write selected nothing */
+        a400_write(0xCFFF, bank0, s);
+    }
+    /* the text view: the display list's 12 mode 2 rows from $2000, then 2
+     * of mode 6 (every other column) */
+    {
+        static uint8_t codes[24 * 40];
+        bool same_rows = true;
+        CHECK(antic_text_rows(&s->antic, codes, 24, 40) == 14);
+        for (unsigned i = 0; i < 12u * 40u; i++)
+            if (codes[i] != A400_RAM(s, 0x2000u + i)) same_rows = false;
+        CHECK(same_rows);
+        CHECK(codes[12 * 40 + 2] == A400_RAM(s, 0x2000 + 480 + 1) && codes[12 * 40 + 3] == 0);
+    }
 
     /* save, run on, load: back where it was; save again: the same bytes */
     CHECK(SAVE(s, "CORE-A.ST"));
@@ -253,7 +290,7 @@ static void core_checks(void) {
     uint64_t c0 = mos6502_cycles(&f->cpu), fr0 = f->frame;
     uint32_t sf0 = gemu_screen_frame_number(a400_screen(f));
     for (int i = 0; i < 100; i++) a400_run_frame(f);
-    CHECK(f->frame == fr0 + 100 && !f->core->stopped && f->line == 0);
+    CHECK(f->frame == fr0 + 100 && !f->core->stopped && f->antic.scanline == 0);
     /* T4: ANTIC's screen began each of those frames, and shows its picture */
     CHECK(gemu_screen_frame_number(a400_screen(f)) == sf0 + 100);
     const GemuBitmap *bmp = gemu_screen_render(a400_screen(f));
@@ -281,9 +318,9 @@ static void core_checks(void) {
     for (int i = 0; i < 40; i++) a400_insn(f);
     gemu_monitor_pause(f->monitor);
     a400_run_frame(f);
-    CHECK(f->core->stopped && f->frame == fr1 && f->line > 0);
+    CHECK(f->core->stopped && f->frame == fr1 && f->antic.scanline > 0);
     while (mos6502_insns(&g->cpu) < mos6502_insns(&f->cpu)) a400_insn(g);
-    CHECK(g->line == f->line && g->frame_start == f->frame_start && same_machine(f, g));
+    CHECK(g->antic.scanline == f->antic.scanline && g->line_end == f->line_end && same_machine(f, g));
     /* a watchpoint stops the run after the CPU's access, mid-frame: the
      * stand-in OS's VBI counts frames at $80 (and its main loop reads it) */
     CHECK(gemu_monitor_enqueue_command(f->monitor, "watch 80"));
@@ -300,7 +337,7 @@ static void core_checks(void) {
     uint8_t vbi0 = A400_RAM(f, 0x80);
     a400_run_frame(f);
     CHECK(f->core->stopped && gemu_monitor_is_paused(f->monitor));
-    CHECK(A400_RAM(f, 0x80) == (uint8_t)(vbi0 + 1) && f->line == ANTIC_VBI_LINE);
+    CHECK(A400_RAM(f, 0x80) == (uint8_t)(vbi0 + 1) && f->antic.scanline == ANTIC_VBI_LINE);
     CHECK(gemu_monitor_enqueue_command(f->monitor, "delete"));
     CHECK(gemu_monitor_enqueue_command(f->monitor, "cont"));
     while (gemu_monitor_poll(f->monitor) != GEMU_MON_NONE) {}
@@ -333,7 +370,7 @@ static void core_checks(void) {
     uint64_t qc = mos6502_cycles(&q->cpu) + d;
     q->cpu.cycle_count = (uint32_t)qc;
     q->cpu.cycle_hi = (uint32_t)(qc >> 32);
-    q->frame_start += d;
+    q->line_end += d;
     CHECK(q->cpu.cycle_count == 0xFFFFFFFFUL - 19999u && q->cpu.cycle_hi == 0);
     same = true;
     for (int i = 0; i < 4; i++) {
@@ -368,7 +405,7 @@ static uint8_t sio(Atari400State *s, uint8_t unit, uint8_t cmd, uint16_t buf,
     A400_RAM(s, 0x01FE) = 0x34;
     A400_RAM(s, 0x01FF) = 0x12;
     s->cpu.PC = 0xE459;
-    CHECK(a400_sio_trap(s));
+    CHECK(a400_sio_service(s));
     CHECK(s->cpu.PC == 0x1235);                  /* back to the caller */
     return A400_RAM(s, 0x0303);                  /* DSTATS */
 }
@@ -431,8 +468,8 @@ static void drives_checks(void) {
     c.atari_drives = 3;                          /* D1: to D3: */
     c.atari_disk[1].path = blank;                /* D2: */
     Atari400State *s = make(&c);
-    CHECK(s && s->drive[2].present && !s->drive[3].present &&
-          s->drive[0].data && s->drive[1].data && !s->drive[2].data);
+    CHECK(s && s->sio.drive[2].present && !s->sio.drive[3].present &&
+          s->sio.drive[0].data && s->sio.drive[1].data && !s->sio.drive[2].data);
 
     /* status: motor on, not write-protected, single density */
     CHECK(sio(s, 2, 'S', 0x2000, 4, 0) == 0x01);
@@ -493,14 +530,14 @@ static void drives_checks(void) {
     }
     CHECK(bays == 8 && d4 >= 0);
     const GemuInputPort *bay = gemu_monitor_input_port_get(s->monitor, d4);
-    CHECK(!bay->driver[0] && !strcmp(bay->media, "floppy3") && !s->drive[3].present);
-    CHECK(a400_floppy_change(&s->drive[3], blank, err, sizeof err) == GEMU_MEDIA_ERR);  /* no drive */
+    CHECK(!bay->driver[0] && !strcmp(bay->media, "floppy3") && !s->sio.drive[3].present);
+    CHECK(a400_drive_change(&s->sio.drive[3], blank, err, sizeof err) == GEMU_MEDIA_ERR);  /* no drive */
     gemu_monitor_enqueue_command(s->monitor, "device_add atari810,bus=d4");
     QUIET(while (gemu_monitor_poll(s->monitor) != GEMU_MON_NONE) {});
-    CHECK(s->drive[3].present && !strcmp(bay->driver, "atari810"));
+    CHECK(s->sio.drive[3].present && !strcmp(bay->driver, "atari810"));
     CHECK(sio(s, 4, 'S', 0x2000, 4, 0) == 0x8A);                /* no disk yet */
     GemuMediaResult r;
-    QUIET(r = a400_floppy_change(&s->drive[3], blank, err, sizeof err));
+    QUIET(r = a400_drive_change(&s->sio.drive[3], blank, err, sizeof err));
     CHECK(r == GEMU_MEDIA_OK);
     CHECK(sio(s, 4, 'R', 0x3000, 128, 1) == 0x01);
     /* the menus: Blocks > Add drive..., the drives' slots (not an empty
@@ -520,7 +557,7 @@ static void drives_checks(void) {
     }
     gemu_monitor_enqueue_command(s->monitor, "device_del d4");
     QUIET(while (gemu_monitor_poll(s->monitor) != GEMU_MON_NONE) {});
-    CHECK(!s->drive[3].present && !s->drive[3].data && !bay->driver[0]);
+    CHECK(!s->sio.drive[3].present && !s->sio.drive[3].data && !bay->driver[0]);
     CHECK(sio(s, 4, 'S', 0x2000, 4, 0) == 0x8A);                /* gone, disk and all */
     atari400_destroy(s);
 
@@ -529,11 +566,110 @@ static void drives_checks(void) {
     c.atari_drives = MOS_ATARI_MAX_DRIVES;
     c.atari_disk[7].path = blank;
     s = make(&c);
-    CHECK(s && s->drive[7].present && s->drive[7].data);
+    CHECK(s && s->sio.drive[7].present && s->sio.drive[7].data);
     CHECK(sio(s, 8, 'S', 0x2000, 4, 0) == 0x01);
     CHECK(sio(s, 9, 'S', 0x2000, 4, 0) == 0x8A);
     atari400_destroy(s);
     remove(blank);
+}
+
+/* ── GEMU's checks of the separated parts (59b10e9) ──────────────────────── */
+
+/* POKEY's timers on its own clocks (AUDCTL): a period in CPU cycles. */
+static void pokey_checks(void) {
+    static const struct { uint8_t audctl, audf0, audf1; int timer; uint32_t period; } t[] = {
+        { 0x00, 9, 0, 0, 10UL * 28u },            /* 64 kHz */
+        { 0x01, 9, 0, 0, 10UL * 114u },           /* 15 kHz */
+        { 0x40, 9, 0, 0, 9UL + 4u },              /* channel 1 at 1.79 MHz */
+        { 0x10, 0x34, 0x12, 1, 0x1235UL * 28u },  /* 1+2 joined, 64 kHz */
+        { 0x50, 0x34, 0x12, 1, 0x1234UL + 7u },   /* 1+2 joined, 1.79 MHz */
+    };
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+        Pokey p;
+        pokey_init(&p);
+        pokey_write(&p, 0x08, t[i].audctl);
+        pokey_write(&p, 0x00, t[i].audf0);
+        pokey_write(&p, 0x02, t[i].audf1);
+        uint8_t bit = t[i].timer ? POKEY_IRQ_TIMER2 : POKEY_IRQ_TIMER1;
+        pokey_write(&p, 0x0E, bit);               /* IRQEN */
+        pokey_write(&p, 0x09, 0);                 /* STIMER */
+        pokey_run(&p, t[i].period - 1);
+        CHECK(!(p.irq_pending & bit));
+        pokey_run(&p, 1);
+        CHECK(p.irq_pending & bit);
+        /* the next one a period on, however the cycles come */
+        pokey_write(&p, 0x0E, 0);
+        pokey_write(&p, 0x0E, bit);
+        for (uint32_t n = 0; n + 3 < t[i].period; n += 3) pokey_run(&p, 3);
+        CHECK(!(p.irq_pending & bit));
+        pokey_run(&p, 3);
+        CHECK(p.irq_pending & bit);
+    }
+}
+
+/* ANTIC's beam: a line begins once; the VBI's NMI on its line when NMIEN
+ * has it; WSYNC is taken once; the frame ends after lines_total lines.
+ * (GEMU16: the frame's memory, antic_alloc(), for the frame painted) */
+static void beam_checks(void) {
+    static uint8_t mem[16];
+    static Antic a;
+    AnticLine l;
+    int frames = 0, nmis = 0;
+    antic_init(&a, (AnticMemRead)NULL, mem, false);
+    CHECK(antic_alloc(&a));
+    a.dmactl = 0;                                 /* no display list DMA: no reads */
+    antic_reg_write(&a, 0x0E, ANTIC_NMI_VBI);
+    for (int i = 0; i < ANTIC_LINES_NTSC; i++) {
+        CHECK(antic_line_begin(&a, &l) && l.cpu_cycles == ANTIC_CYCLES_PER_LINE);
+        CHECK(!antic_line_begin(&a, &l));
+        if (l.nmi) { nmis++; CHECK(a.scanline == ANTIC_VBI_LINE); }
+        CHECK(antic_reg_read(&a, 0x0B) == (uint8_t)(a.scanline >> 1));   /* VCOUNT */
+        frames += antic_line_end(&a);
+    }
+    CHECK(frames == 1 && nmis == 1 && a.scanline == 0 && (a.nmist & ANTIC_NMI_VBI));
+    antic_reg_write(&a, 0x0A, 0);                 /* WSYNC */
+    CHECK(antic_take_wsync(&a) && !antic_take_wsync(&a));
+    antic_free(&a);
+}
+
+/* A Maxflash 1 Mbit cartridge (CAR type 41): 16 banks of 8K at $A000; CCTL
+ * $D500-$D51F picks the bank (bit 4 switches it off), the rest of the page
+ * isn't its.  (GEMU16: the image written a bank at a time) */
+static void cart_checks(void) {
+    static unsigned char hdr[16], bank[0x2000];
+    const char *path = "CORE-MF.CAR";
+    FILE *f = fopen(path, "wb");
+    CHECK(f);
+    memcpy(hdr, "CART", 4);
+    hdr[7] = 41;
+    CHECK(fwrite(hdr, 1, sizeof hdr, f) == sizeof hdr);
+    for (int b = 0; b < 16; b++) {
+        memset(bank, 0x40 + b, sizeof bank);
+        CHECK(fwrite(bank, 1, sizeof bank, f) == sizeof bank);
+    }
+    fclose(f);
+    MosConfig c = cfg_for(false, false);
+    c.cart_path = path;
+    Atari400State *s = make(&c);
+    CHECK(s && a400_cart_banked(&s->cart));
+    CHECK(a400_read(0xA000, s) == 0x40 && a400_read(0xBFFF, s) == 0x40);
+    a400_write(0xD503, 0, s);
+    CHECK(s->cart.bank == 3 && a400_read(0xA123, s) == 0x43);
+    uint8_t v;
+    CHECK(a400_mon_read(s, 0xA123, &v) && v == 0x43);
+    a400_read(0xD523, s);                         /* not the 1 Mbit cartridge's */
+    CHECK(s->cart.bank == 3 && s->cart.enabled);
+    a400_read(0xD51F, s);                         /* bank 15, switched off */
+    CHECK(s->cart.bank == 15 && !s->cart.enabled && a400_read(0xA000, s) == 0xFF);
+    char st[96];
+    a400_cart_status(&s->cart, st, sizeof st);
+    CHECK(!strcmp(st, "128K Maxflash cartridge at $A000, bank 15 (disabled)"));
+    a400_reset(s);
+    CHECK(s->cart.bank == 0 && s->cart.enabled && a400_read(0xA000, s) == 0x40);
+    /* (GEMU16: the CPU's view has the bank too) */
+    CHECK(s->mem[0xA123] == 0x40);
+    atari400_destroy(s);
+    remove(path);
 }
 
 static void win_done(void) {
@@ -550,6 +686,9 @@ int PASCAL WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show) {
     CHECK(at_line == N_GOLDEN);
     core_checks();
     drives_checks();
+    pokey_checks();
+    beam_checks();
+    cart_checks();
     remove(os_path);
     remove(cart_path);
     remove(atr_path);

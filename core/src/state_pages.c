@@ -3,6 +3,8 @@
 #include "gemu/dev/state.h"
 #include <string.h>
 
+#ifndef GEMU_LITE
+
 static bool page_used(const uint8_t *p) {
     for (unsigned i = 0; i < 256; i++)
         if (p[i]) return true;
@@ -43,3 +45,9 @@ static bool pages_load(void *ud, GemuStateReader *r) {
 bool gemu_state_pages(GemuDevice *d, const char *name, GemuPages *p) {
     return gemu_state_add_custom(d, name, pages_save, pages_check, pages_load, p);
 }
+#else
+/* (GEMU Lite: no save states - dev/state.c) */
+bool gemu_state_pages(GemuDevice *d, const char *name, GemuPages *p) {
+    return gemu_state_add_custom(d, name, NULL, NULL, NULL, p);
+}
+#endif

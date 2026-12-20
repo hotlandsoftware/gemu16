@@ -17,6 +17,81 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef GEMU_LITE
+/* GEMU Lite (the real-mode builds: see core/src/lite.c) has no save states.
+ * Devices still register theirs: each item is counted, so the check that
+ * every device registers some still holds, but nothing is kept - not even
+ * the list of items, which in 640 KB is room the machine needs. */
+static bool counted(GemuDevice *d) {
+    if (!d || !d->core) return false;
+    d->core->nitems++;
+    return true;
+}
+
+bool gemu_state_add(GemuDevice *d, const char *name, void *ptr, size_t elem, size_t count) {
+    (void)name; (void)ptr; (void)elem; (void)count;
+    return counted(d);
+}
+bool gemu_state_add_named(GemuDevice *d, const char *prefix, const char *name, void *ptr,
+                          size_t elem, size_t count) {
+    (void)prefix; (void)name; (void)ptr; (void)elem; (void)count;
+    return counted(d);
+}
+bool gemu_state_add_blocks(GemuDevice *d, const char *name, void *const *blocks, size_t bytes,
+                           unsigned n) {
+    (void)name; (void)blocks; (void)bytes; (void)n;
+    return counted(d);
+}
+bool gemu_state_add_block_array(GemuDevice *d, const char *name, void *const *blocks,
+                                size_t bytes, unsigned n) {
+    (void)name; (void)blocks; (void)bytes; (void)n;
+    return counted(d);
+}
+bool gemu_state_add_custom(GemuDevice *d, const char *name,
+                           void (*save)(void *ud, GemuStateWriter *w),
+                           bool (*check)(void *ud, GemuStateReader *r),
+                           bool (*load)(void *ud, GemuStateReader *r), void *ud) {
+    (void)name; (void)save; (void)check; (void)load; (void)ud;
+    return counted(d);
+}
+bool gemu_state_add_table(GemuDevice *d, const char *name, void *base, size_t stride,
+                          size_t count, const GemuStateField *fields, size_t nfields) {
+    (void)name; (void)base; (void)stride; (void)count; (void)fields; (void)nfields;
+    return counted(d);
+}
+void gemu_state_free_items(GemuDevice *d) {
+    if (d->core) d->core->nitems = 0;
+}
+
+/* (the devices' save and load functions are linked, but never called) */
+void gemu_state_write(GemuStateWriter *w, const void *p, size_t n) { (void)w; (void)p; (void)n; }
+void gemu_state_write_u32(GemuStateWriter *w, uint32_t v) { (void)w; (void)v; }
+void gemu_sw_u8(GemuStateWriter *w, uint8_t v) { (void)w; (void)v; }
+void gemu_sw_u64(GemuStateWriter *w, uint64_t v) { (void)w; (void)v; }
+void gemu_sw_str(GemuStateWriter *w, const char *s) { (void)w; (void)s; }
+bool gemu_state_read(GemuStateReader *r, void *p, size_t n) { (void)r; (void)p; (void)n; return false; }
+bool gemu_state_read_u32(GemuStateReader *r, uint32_t *v) { (void)r; (void)v; return false; }
+bool gemu_sr_u8(GemuStateReader *r, uint8_t *v) { (void)r; (void)v; return false; }
+bool gemu_sr_u64(GemuStateReader *r, uint64_t *v) { (void)r; (void)v; return false; }
+bool gemu_sr_str(GemuStateReader *r, char *buf, size_t cap) { (void)r; (void)buf; (void)cap; return false; }
+uint32_t gemu_state_left(const GemuStateReader *r) { (void)r; return 0; }
+void gemu_state_refuse(GemuStateReader *r, const char *fmt, ...) { (void)r; (void)fmt; }
+
+static bool no_states(GemuMachine *m) {
+    gemu_machine_set_error(m, "save states are not available in GEMU Lite");
+    return false;
+}
+bool gemu_machine_save_state(GemuMachine *m, uint8_t **buf, size_t *len) {
+    (void)buf; (void)len;
+    return no_states(m);
+}
+bool gemu_machine_load_state(GemuMachine *m, const uint8_t *buf, size_t len) {
+    (void)buf; (void)len;
+    return no_states(m);
+}
+bool gemu_machine_save_file(GemuMachine *m, const char *path) { (void)path; return no_states(m); }
+bool gemu_machine_load_file(GemuMachine *m, const char *path) { (void)path; return no_states(m); }
+#else
 #define STATE_MAGIC   "GEMUSTAT"
 #define STATE_VERSION 1u
 #define STATE_MAX     65500u       /* in memory: one block */
@@ -689,3 +764,4 @@ bool gemu_machine_load_file(GemuMachine *m, const char *path) {
     if (small) free((void *)buf); else hfree(buf);
     return ok;
 }
+#endif /* GEMU_LITE */

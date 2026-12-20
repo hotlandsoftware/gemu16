@@ -44,9 +44,7 @@ typedef struct RcaPecomCore {
 #define PECOM_TONE_HZ   250u
 
 /* Where the VIS's timing changes on the beam (pecom_video_timing). */
-#define PECOM_INT_CYCLE     ((2u * PECOM32_MCYCLES_PER_FRAME) / CDP1869_LINES_TOTAL)
-#define PECOM_DISPLAY_CYCLE (CDP1869_DISPLAY_START * CDP1869_MCYCLES_PER_LINE)
-#define PECOM_VBLANK_CYCLE  (CDP1869_DISPLAY_END * CDP1869_MCYCLES_PER_LINE)
+#define PECOM_INT_CYCLE     ((2u * PECOM32_MCYCLES_PER_FRAME) / CDP1869_PAL_LINES)
 
 /*
  * CDP1869 8-color palette: bits [2]=R, [1]=B, [0]=G.
@@ -235,13 +233,8 @@ static void pecom_q_out(uint8_t q, void *ud) {
 
 /* The VIS's signals for the machine cycle at frame_cycle on the beam. */
 static void pecom_video_timing(RcaPecom32State *s, unsigned frame_cycle) {
-    /* Map CPU frame cycle → VIS-1870 scan line */
-    unsigned vis_line = frame_cycle / CDP1869_MCYCLES_PER_LINE;
-
-    /* non_display: true during VBlank (lines 0-47 and 264-311) */
-    bool nd = (vis_line < CDP1869_DISPLAY_START ||
-               vis_line >= CDP1869_DISPLAY_END);
-    s->vis->non_display = nd || s->vis->dispoff;
+    /* the VIS's beam: non_display outside the display (or with it off) */
+    cdp1869_beam(s->vis, frame_cycle);
 
     /* EF1: open-drain shared between VIS-1870 display timing and CTRL key.
      * High only when NOT in active display AND CTRL is not pressed. */
@@ -268,9 +261,8 @@ static unsigned pecom_run_span(RcaPecom32State *s, unsigned n) {
     do {
         unsigned fc = (unsigned)s->frame_cycle;
         pecom_video_timing(s, fc);
-        unsigned next = fc < PECOM_INT_CYCLE     ? PECOM_INT_CYCLE
-                      : fc < PECOM_DISPLAY_CYCLE ? PECOM_DISPLAY_CYCLE
-                      : fc < PECOM_VBLANK_CYCLE  ? PECOM_VBLANK_CYCLE : PECOM32_MCYCLES_PER_FRAME;
+        unsigned next = cdp1869_next_edge(s->vis, fc);
+        if (fc < PECOM_INT_CYCLE && PECOM_INT_CYCLE < next) next = PECOM_INT_CYCLE;
         unsigned k = next - fc;
         if (k > n - done) k = n - done;
         unsigned ran = cdp1802_run(s->cpu, k);
@@ -395,6 +387,7 @@ static bool pecom_core_fail(RcaPecomCore *c) {
 
 /* The VIS's settings on this board (cdp1869_reset puts some back). */
 static void pecom_vis_setup(RcaPecom32State *s) {
+    cdp1869_set_timing(s->vis, false, PECOM32_MCYCLES_PER_FRAME);   /* PAL */
     cdp1869_set_page_ram_mask(s->vis, 0x3FFu);  /* 1 KB page RAM */
     cdp1869_set_char_stride(s->vis, 16u);        /* 16 scan lines / char */
     cdp1869_set_block_cpu_access(s->vis, true);  /* block during active display */

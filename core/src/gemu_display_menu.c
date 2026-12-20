@@ -49,9 +49,9 @@ static void do_reset(void *ud, int arg) {
     else            d->reset = true;
 }
 
+#ifndef GEMU_LITE         /* (GEMU Lite: no screenshots - core/src/lite.c) */
 /* gemu-YYYYMMDD-HHMMSS.png, as GEMU's - but DOS's 8.3 names won't have
- * that: GMMDDHHx.png, the hour and a letter for each in it.  (Lower case:
- * screendump writes a PNG for ".png" only, as GEMU's; DOS doesn't mind.) */
+ * that: GMMDDHHx.png, the hour and a letter for each in it. */
 static void do_screenshot(void *ud, int arg) {
     (void)arg;
     GemuDisplay *d = ud;
@@ -68,6 +68,7 @@ static void do_screenshot(void *ud, int arg) {
         return;
     }
 }
+#endif
 
 static void do_quit(void *ud, int arg) {
     (void)arg;
@@ -300,11 +301,20 @@ static void about(void *ud, int arg) {
 }
 
 const char *gemu_display_about_text(void) {
+#ifdef GEMU_LITE
+    return "GEMU Lite " GEMU_VERSION_STR " - Generic EMUlator\n"
+           "\n"
+           "Emulating everything in existence!\n"
+           "(Real Mode: no monitor, save states or screenshots)\n"
+           "\n"
+           "Build date: " __DATE__;
+#else
     return "GEMU " GEMU_VERSION_STR " - Generic EMUlator\n"
            "\n"
            "Emulating everything in existence!\n"
            "\n"
            "Build date: " __DATE__;
+#endif
 }
 
 GemuMenu *gemu_display_build_menubar(GemuDisplay *d) {
@@ -315,7 +325,9 @@ GemuMenu *gemu_display_build_menubar(GemuDisplay *d) {
     it = gemu_menu_add(m, GEMU_MENU_CHECK, "Pause", toggle_pause, d, 0);
     if (it) it->checked = is_paused;
     gemu_menu_add(m, GEMU_MENU_ACTION, "Reset", do_reset, d, 0);
+#ifndef GEMU_LITE
     gemu_menu_add(m, GEMU_MENU_ACTION, "Screenshot", do_screenshot, d, 0);
+#endif
     gemu_menu_add_separator(m);
     gemu_menu_add(m, GEMU_MENU_ACTION, "Quit", do_quit, d, 0);
 

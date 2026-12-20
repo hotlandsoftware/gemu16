@@ -214,7 +214,7 @@ void gemu_monitor_window_show(GemuMonitor *mon) {
         memset(&wc, 0, sizeof(wc));
         wc.lpfnWndProc   = gemu_monitor_wndproc;
         wc.hInstance     = gemu_win16_instance;
-        wc.hIcon         = LoadIcon(gemu_win16_instance, MAKEINTRESOURCE(1));
+        wc.hIcon         = GEMU_WIN16_ICON();
         wc.hCursor       = LoadCursor(0, IDC_ARROW);
         wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
         wc.lpszClassName = MON_CLASS;

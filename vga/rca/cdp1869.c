@@ -20,6 +20,7 @@ void cdp1869_init(Cdp1869 *vis) {
     vis->char_stride = 8u;
     vis->block_cpu_access = true;
     vis->dirty = true;
+    cdp1869_set_timing(vis, false, CDP1869_PAL_LINES * 14u);
 }
 
 void cdp1869_reset(Cdp1869 *vis) {
@@ -252,45 +253,65 @@ void cdp1869_render(Cdp1869 *vis, uint8_t *bitmap) {
     vis->dirty = false;
 }
 
-static void advance(Cdp1869 *vis, unsigned n) {
+static void advance(Cdp1869 *vis, unsigned n, unsigned per_line) {
     n += vis->mc;
-    vis->lc += n / CDP1869_MCYCLES_PER_LINE;
-    vis->mc = (uint8_t)(n % CDP1869_MCYCLES_PER_LINE);
-    if (vis->lc >= CDP1869_LINES_TOTAL) vis->lc -= CDP1869_LINES_TOTAL;
+    vis->lc += n / per_line;
+    vis->mc = (uint8_t)(n % per_line);
+    if (vis->lc >= vis->lines) vis->lc -= vis->lines;
 }
 
-#define AT(line, mc) ((line) * CDP1869_MCYCLES_PER_LINE + (mc))
+/* Machine cycles from the frame's start to line L's, counted back from the
+ * frame's end as Emma 02 counts the VIS's (so a board whose frame isn't a
+ * whole number of lines rounds as it does). */
+static unsigned frame_cycle_of(const Cdp1869 *vis, unsigned line) {
+    uint32_t f = vis->frame_mcycles;
+    return (unsigned)(f - f * (vis->lines - line) / vis->lines);
+}
 
-unsigned cdp1869_run(Cdp1869 *vis, Cdp1802 *cpu, unsigned n) {
-    /* where a cycle does more than count */
-    static const unsigned edges[] = {
-        AT(CDP1869_INT_LINE, 2), AT(CDP1869_DISPLAY_START, 0), AT(CDP1869_DISPLAY_END, 0),
-        AT(CDP1869_LINES_TOTAL + CDP1869_INT_LINE, 2) };
+void cdp1869_set_timing(Cdp1869 *vis, bool ntsc, unsigned frame_mcycles) {
+    unsigned prd  = ntsc ? CDP1869_NTSC_PREDISPLAY_START : CDP1869_PAL_PREDISPLAY_START;
+    unsigned disp = ntsc ? CDP1869_NTSC_DISPLAY_START : CDP1869_PAL_DISPLAY_START;
+    unsigned end  = ntsc ? CDP1869_NTSC_DISPLAY_END : CDP1869_PAL_DISPLAY_END;
+    vis->ntsc = ntsc;
+    vis->lines = ntsc ? CDP1869_NTSC_LINES : CDP1869_PAL_LINES;
+    vis->frame_mcycles = frame_mcycles;
+    vis->t_predisplay = frame_cycle_of(vis, prd);
+    vis->t_display = frame_cycle_of(vis, disp);
+    /* the display's start, plus its length, both rounded down */
+    uint32_t f = frame_mcycles;
+    vis->t_display_end = (unsigned)(f - (f * (vis->lines - disp) / vis->lines -
+                                         f * (end - disp) / vis->lines));
+}
+
+void cdp1869_beam(Cdp1869 *vis, unsigned cycle) {
+    vis->non_display = cycle < vis->t_display || cycle >= vis->t_display_end || vis->dispoff;
+    vis->prd = !vis->dispoff && cycle >= vis->t_predisplay && cycle < vis->t_display_end;
+}
+
+unsigned cdp1869_display_end(const Cdp1869 *vis) { return vis->t_display_end; }
+
+unsigned cdp1869_next_edge(const Cdp1869 *vis, unsigned cycle) {
+    if (cycle < vis->t_predisplay) return vis->t_predisplay;
+    if (cycle < vis->t_display) return vis->t_display;
+    if (cycle < vis->t_display_end) return vis->t_display_end;
+    return vis->frame_mcycles;
+}
+
+unsigned cdp1869_run(Cdp1869 *vis, Cdp1802 *cpu, unsigned n, unsigned irq_cycle) {
+    unsigned per_line = vis->frame_mcycles / vis->lines;
     unsigned left = n;
     do {
-        uint16_t lc = vis->lc;
-        /*
-         * non_display: true during VBlank (lines 0..DISPLAY_START-1 and
-         * DISPLAY_END..LINES_TOTAL-1) so the CPU can write to page/char RAM.
-         * false during active display so the 1869 owns the data bus.
-         */
-        vis->non_display = (lc < CDP1869_DISPLAY_START || lc >= CDP1869_DISPLAY_END);
-
-        /*
-         * Interrupt at line CDP1869_INT_LINE, machine cycle 2.
-         * This fires near the start of VBlank, giving the CPU time to update
-         * page RAM before the display period begins at line CDP1869_DISPLAY_START.
-         */
-        if (lc == CDP1869_INT_LINE && vis->mc == 2)
+        unsigned now = vis->lc * per_line + vis->mc;
+        cdp1869_beam(vis, now);
+        if (now == irq_cycle)
             cdp1802_request_irq(cpu);
-        advance(vis, 1);
-
-        unsigned now = AT(vis->lc, vis->mc), i = 0, k, done;
-        while (edges[i] < now) i++;
-        k = 1 + edges[i] - now;
+        /* as far as the next cycle where something changes */
+        unsigned next = cdp1869_next_edge(vis, now);
+        if (irq_cycle > now && irq_cycle < next) next = irq_cycle;
+        unsigned k = next - now, done;
         if (k > left) k = left;
         done = cdp1802_run(cpu, k);
-        advance(vis, done - 1);
+        advance(vis, done, per_line);
         left -= done;
     } while (left && !cpu->yield);
     return n - left;

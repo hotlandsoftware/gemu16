@@ -82,7 +82,7 @@ static Atari2600State *a26_new(MosConfig *c) {
 /* One frame, as the run loop has it: the actions held, then the frame */
 static void a26_frame_with(Atari2600State *s, uint32_t held) {
     s->held = held;
-    handle_input(s);
+    a26_input_frame(s);
     a26_frame(s);
 }
 
@@ -297,7 +297,7 @@ static void a26mon_session(void) {
             for (int n = atoi(l + 8); n > 0; n--) {
                 a26mon_poll();
                 bool paused = gemu_monitor_is_paused(a26mon_s->monitor);
-                handle_input(a26mon_s);
+                a26_input_frame(a26mon_s);
                 a26_debug_poll(a26mon_s);
                 if (!paused) a26_frame(a26mon_s);
                 a26_snd_n = 0;

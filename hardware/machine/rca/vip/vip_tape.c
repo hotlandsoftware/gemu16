@@ -1,4 +1,4 @@
-#include "storage/tape.h"
+#include "vip_tape.h"
 #include "gemu/console.h"
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +18,7 @@ bool vip_tape_load(VipTape *t, const char *path, uint16_t load_addr,
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
-        gemu_err("gemu-rca tape: cannot open '%s'\n", path);
+        gemu_err("gemu-rca tape: cannot read '%s'\n", path);
         return false;
     }
     fseek(f, 0, SEEK_END);

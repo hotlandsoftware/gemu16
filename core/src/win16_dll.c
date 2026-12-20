@@ -39,6 +39,9 @@ static void free_dlls(void) {
 static HINSTANCE load(Dll *d) {
     if (d->tried) return d->h;
     d->tried = true;
+#ifdef GEMU_WIN2
+    return 0;                   /* (both came with Windows 3.0 or later) */
+#endif
     OFSTRUCT of;
     if (!GetModuleHandle(d->module) && OpenFile(d->file, &of, OF_EXIST) == HFILE_ERROR)
         return 0;
@@ -188,7 +191,11 @@ void CALLBACK __export gemu_win16_speaker_timer(HWND hwnd, UINT msg, UINT id, DW
 
 bool gemu_win16_speaker_open(void) {
     if (snd_opened) return true;
+#ifdef GEMU_WIN2
+    spk_direct = true;          /* (no GetWinFlags; and no enhanced mode) */
+#else
     spk_direct = !(GetWinFlags() & WF_ENHANCED);
+#endif
     if (spk_direct) {
         /* (not SOUND.DRV's OpenSound() even: it sets the PIT's counter 0
            going faster, for its notes, and that's GEMU's clock here) */
@@ -283,4 +290,23 @@ BOOL WINAPI GetOpenFileName(LPOPENFILENAME ofn) {
     if (strlen(path) >= ofn->nMaxFile) return FALSE;
     _fstrcpy(ofn->lpstrFile, path);
     return TRUE;
+}
+
+/* ── Dialog units ────────────────────────────────────────────────────────── */
+
+void gemu_win16_dialog_units(int *cw, int *ch) {
+#ifdef GEMU_WIN2
+    TEXTMETRIC tm;
+    HDC dc = GetDC(0);
+    HFONT old = SelectObject(dc, GetStockObject(SYSTEM_FONT));
+    GetTextMetrics(dc, &tm);
+    SelectObject(dc, old);
+    ReleaseDC(0, dc);
+    *cw = tm.tmAveCharWidth;
+    *ch = tm.tmHeight;
+#else
+    DWORD u = GetDialogBaseUnits();
+    *cw = LOWORD(u);
+    *ch = HIWORD(u);
+#endif
 }

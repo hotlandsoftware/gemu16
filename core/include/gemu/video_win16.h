@@ -18,6 +18,14 @@ extern HINSTANCE gemu_win16_instance;
 extern HINSTANCE gemu_win16_previous;   /* another copy's, if one is running */
 extern int       gemu_win16_show;
 
+/* The windows' icon: GEMU's (resource 1); Windows 2's programs have no
+ * resources (its icons aren't 3.0's), so there it's Windows' own. */
+#ifdef GEMU_WIN2
+#define GEMU_WIN16_ICON() LoadIcon(0, IDI_APPLICATION)
+#else
+#define GEMU_WIN16_ICON() LoadIcon(gemu_win16_instance, MAKEINTRESOURCE(1))
+#endif
+
 typedef struct GemuVideoWin16 GemuVideoWin16;
 
 typedef struct {

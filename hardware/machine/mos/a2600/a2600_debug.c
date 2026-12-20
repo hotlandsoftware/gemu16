@@ -136,12 +136,12 @@ static GemuMonCmd cmd_tia(GemuMonitor *mon, const char *args, void *ud) {
     Atari2600State *s = ud;
     (void)args;
     Tia *t = &s->tia;
-    tia_run(t, a26_cycles(s) * 3u);
+    tia_run(t, tia_clock_at(a26_cycles(s)));
     static const char *const nusiz[8] = {
         "1 copy", "2 close", "2 medium", "3 close", "2 wide", "double", "3 medium", "quad",
     };
     gemu_monitor_printf(mon, "frame %llu  scanline %d  color clock %d (cpu cycle %d)%s%s\n",
-                        (unsigned long long)t->frame_count, t->scanline, t->hctr, t->hctr / 3,
+                        (unsigned long long)t->frame_count, t->scanline, t->hctr, t->hctr / TIA_CLOCKS_PER_CPU,
                         t->hblank ? "  HBLANK" : "", t->ext_hblank ? " (HMOVE-extended)" : "");
     gemu_monitor_printf(mon, "last frame: %d lines, VSYNC ended line %d, picture lines %d-%d\n",
                         t->frame_lines, t->done_vsync_end, t->done_first_lit, t->done_last_lit);
@@ -303,7 +303,7 @@ static void trace_insn(Atari2600State *s) {
     const char *label = gemu_monitor_symbol_name(s->monitor, c->PC);
     if (label) fprintf(s->dbg.trace, "%s:\n", label);
     fprintf(s->dbg.trace, "%6llu %3d %2d  %04X  %-9s %-20s A=%02X X=%02X Y=%02X S=%02X %s\n",
-            (unsigned long long)s->tia.frame_count, s->tia.scanline, s->tia.hctr / 3, c->PC, bytes, text,
+            (unsigned long long)s->tia.frame_count, s->tia.scanline, s->tia.hctr / TIA_CLOCKS_PER_CPU, c->PC, bytes, text,
             c->A, c->X, c->Y, c->SP, p);
 }
 
@@ -433,7 +433,7 @@ static GemuMonCmd cmd_autoreload(GemuMonitor *mon, const char *args, void *ud) {
 
 bool a26_debug_before_step(Atari2600State *s) {
     if (s->dbg.trace) {
-        tia_run(&s->tia, a26_cycles(s) * 3u);
+        tia_run(&s->tia, tia_clock_at(a26_cycles(s)));
         trace_insn(s);
     }
     return false;
@@ -442,7 +442,7 @@ bool a26_debug_before_step(Atari2600State *s) {
 bool a26_debug_after_step(Atari2600State *s) {
     A26Debug *d = &s->dbg;
     if (!d->stop_lines && d->break_line < 0) return false;
-    tia_run(&s->tia, a26_cycles(s) * 3u);   /* see a WSYNC hold end */
+    tia_run(&s->tia, tia_clock_at(a26_cycles(s)));   /* see a WSYNC hold end */
     int line = s->tia.scanline;
     if (line == d->last_line) return false;
     d->last_line = line;

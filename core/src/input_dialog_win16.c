@@ -11,6 +11,7 @@
  * Cancel meanwhile.
  */
 #include "input_dialog_win16.h"
+#include "win16_dll.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -29,10 +30,33 @@ typedef struct {
     bool  done;
 } InputDialog;
 
+#ifdef GEMU_WIN2
+/* Windows 2's list boxes have no tab stops: the key column is reached with
+ * spaces, as wide as the font (proportional) needs. */
+static void key_column(InputDialog *d, char *text, size_t n) {
+    int cw, ch;
+    gemu_win16_dialog_units(&cw, &ch);
+    HDC dc = GetDC(d->list);
+    size_t len = strlen(text);
+    while (len + 1 < n && LOWORD(GetTextExtent(dc, text, (int)len)) < KEY_COLUMN * cw) {
+        text[len++] = ' ';
+        text[len] = 0;
+    }
+    ReleaseDC(d->list, dc);
+}
+#endif
+
 static void set_row(InputDialog *d, int row, bool replace) {
     char key[64], text[128];
     gemu_input_key(d->set, d->first + row, key, sizeof(key));
+#ifdef GEMU_WIN2
+    snprintf(text, sizeof(text), "%s", d->set->actions[d->first + row].name);
+    key_column(d, text, sizeof(text) - 32);
+    size_t used = strlen(text);
+    snprintf(text + used, sizeof(text) - used, "%s", key[0] ? key : "(none)");
+#else
     snprintf(text, sizeof(text), "%s\t%s", d->set->actions[d->first + row].name, key[0] ? key : "(none)");
+#endif
     if (replace) SendMessage(d->list, LB_DELETESTRING, row, 0L);
     SendMessage(d->list, LB_INSERTSTRING, row, (LPARAM)(LPSTR)text);
 }
@@ -148,7 +172,8 @@ bool gemu_input_dialog_win16(HWND owner, const GemuInputSet *set, int page) {
     gemu_window_title(title, sizeof(title), what, false);
 
     /* Laid out in characters of the system font, which the controls use */
-    int cw = LOWORD(GetDialogBaseUnits()), ch = HIWORD(GetDialogBaseUnits());
+    int cw, ch;
+    gemu_win16_dialog_units(&cw, &ch);
     int m = cw, bw = 11 * cw, bh = ch * 7 / 4, w = 4 * bw + 6 * m;
     int list_y = m + ch + 2, list_h = ROWS * ch + 2;
     int buttons_y = list_y + list_h + m, status_y = buttons_y + bh + m;
@@ -157,7 +182,11 @@ bool gemu_input_dialog_win16(HWND owner, const GemuInputSet *set, int page) {
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
     RECT r, o;
     SetRect(&r, 0, 0, w, h);
+#ifdef GEMU_WIN2
+    AdjustWindowRect(&r, style, FALSE);         /* (no extended styles) */
+#else
     AdjustWindowRectEx(&r, style, FALSE, WS_EX_DLGMODALFRAME);
+#endif
     int ww = r.right - r.left, wh = r.bottom - r.top;
     GetWindowRect(owner, &o);                 /* over the middle of the main window */
     int x = o.left + (o.right - o.left - ww) / 2, y = o.top + (o.bottom - o.top - wh) / 2;
@@ -165,8 +194,13 @@ bool gemu_input_dialog_win16(HWND owner, const GemuInputSet *set, int page) {
     if (y + wh > GetSystemMetrics(SM_CYSCREEN)) y = GetSystemMetrics(SM_CYSCREEN) - wh;
     if (x < 0) x = 0;
     if (y < 0) y = 0;
+#ifdef GEMU_WIN2
+    d.hwnd = CreateWindow(CLASS_NAME, title, style,
+                          x, y, ww, wh, owner, 0, gemu_win16_instance, NULL);
+#else
     d.hwnd = CreateWindowEx(WS_EX_DLGMODALFRAME, CLASS_NAME, title, style,
                             x, y, ww, wh, owner, 0, gemu_win16_instance, NULL);
+#endif
     if (!d.hwnd) return false;
 
     control(d.hwnd, "STATIC", "Button", SS_LEFT, m + 3, m, KEY_COLUMN * cw, ch, -1);

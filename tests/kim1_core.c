@@ -131,6 +131,16 @@ static Kim1State *k_create(const MosConfig *c) {
     return s;
 }
 
+/* The monitor's keymap and digits (GEMU's kim1_core: now kim1_mon's) */
+static void kim1_mon_checks(void) {
+    CHECK(kim1_raw_key_to_action('a') == KIM1_ACT_A);
+    CHECK(kim1_raw_key_to_action('G') == KIM1_ACT_GO);
+    CHECK(kim1_raw_key_to_action('<') == KIM1_ACT_AD);
+    CHECK(!kim1_raw_key_to_action('z'));
+    CHECK(kim1_hex_to_segments(0x0) == 0x3F);
+    CHECK(kim1_hex_to_segments(0x18) == kim1_hex_to_segments(0x8));
+}
+
 /* The CPU's own runs, to each underflow, and GEMU's instruction at a time
  * with the monitor's hooks (forced by a breakpoint or a watch nobody
  * reaches): the same; a state saved and loaded into another machine runs
@@ -139,6 +149,7 @@ static void kim1_checks(void) {
     MosConfig c;
     Kim1State *s, *t;
     uint32_t hs, ht;
+    kim1_mon_checks();
     k_write("K002.BIN", kim_standin_002, sizeof kim_standin_002);
     k_write("K003.BIN", kim_standin_003, sizeof kim_standin_003);
     for (int pass = 0; pass < 2; pass++) {
@@ -228,7 +239,9 @@ static void kim1_checks(void) {
     s->rriot_002->ram[0x37] = 0xBF;
     s->rriot_002->ram[0x38] = 0x03;
     s->rriot_002->ram[0x39] = 0x42;
-    QUIET(CHECK(kim1_tape_save_wav(s)));
+    s->ram[0xFA] = s->ram[0xFB] = 0x55;
+    QUIET(kim1_tape_save(s));           /* (a .wav name: the tones) */
+    CHECK(s->ram[0xFA] == 0 && s->ram[0xFB] == 0);
     for (int k = 0; k < 2; k++) {
         unsigned at = k ? 0x100 : 0x200;
         memset(s->ram + 0x100, 0, 0x2C0);

@@ -8,31 +8,17 @@
 #include <string.h>
 #include "gemu/monitor.h"
 
-enum { FAST_NONE, FAST_PLAIN, FAST_BANKED };
-
-#define VIEW_NONE  0xFFFFu   /* view holds nothing yet */
-#define VIEW_PLAIN 0xFFFEu   /* view holds the 2K/4K ROM */
-
 void a26_bus_sync(Atari2600State *s) {
-    tia_run(&s->tia, a26_cycles(s) * 3u);
+    tia_run(&s->tia, tia_clock_at(a26_cycles(s)));
 }
 
-/* Cartridge fast paths, with the same results as a26_cart_read: plain
- * 2K/4K ROMs, and F8/F6/F4 (no Superchip) outside the hotspot area.  These
- * schemes don't snoop the bus, and only the Supercharger counts distinct
- * addresses, so both are skipped for them. */
+/* The cartridge's fast path, as it says it has one (a26_cart_fast_kind():
+ * the same results as a26_cart_read).  Those schemes don't snoop the bus,
+ * and only the Supercharger counts distinct addresses, so both are skipped
+ * for them. */
 static void pick_fast_path(Atari2600State *s) {
-    const A2600Cart *c = &s->cart;
-    s->bus_fast = FAST_NONE;
-    if (!c->rom) return;
-    if ((c->type == A26_CART_2K || c->type == A26_CART_4K) &&
-        (c->rom_size == 2048 || c->rom_size == 4096)) {
-        s->bus_fast = FAST_PLAIN;
-        s->bus_fast_mask = (uint16_t)(c->rom_size - 1u);
-    } else if ((c->type == A26_CART_F8 || c->type == A26_CART_F6 || c->type == A26_CART_F4) &&
-               !c->sc) {
-        s->bus_fast = FAST_BANKED;
-    }
+    s->bus_fast = (uint8_t)a26_cart_fast_kind(&s->cart);
+    if (s->bus_fast == A26_FAST_PLAIN) s->bus_fast_mask = (uint16_t)(s->cart.rom_size - 1u);
 }
 
 static void bus_access(Atari2600State *s, uint16_t addr) {
@@ -79,12 +65,15 @@ static bool bus_riot_peek(void *ud, uint32_t off, uint8_t *v) {
     return true;
 }
 
-/* An F8/F6/F4 bank switch: the ROM window follows, and the CPU's own reads. */
+/* A banked fast path's bank switch: the ROM window follows, and the CPU's
+ * own reads. */
 static void bank_moved(Atari2600State *s) {
     A26Core *c = s->core;
-    if (s->bus_fast == FAST_BANKED && c->rom_map[0] && c->rom_bank != s->cart.bank[0]) {
-        c->rom_bank = s->cart.bank[0];
-        gemu_mapping_set_ptr(c->rom_map[0], s->cart.rom + (uint32_t)c->rom_bank * 4096u);
+    if (s->bus_fast != A26_FAST_BANKED || !c->rom_map[0]) return;
+    const uint8_t *at = a26_cart_fast_rom(&s->cart);
+    if (at != c->rom_at) {
+        c->rom_at = at;
+        gemu_mapping_set_ptr(c->rom_map[0], (uint8_t *)at);
         a26_fast_refresh(s);
     }
 }
@@ -123,7 +112,7 @@ bool a26_bus_build(Atari2600State *s) {
               gemu_space_map(c->bus, 0x1000, 0x1000, &bus_cart, s, 0, 0);
     if (ok) gemu_mapping_set_name(ram, "RIOT RAM");
     c->cache.space = c->bus;
-    c->view_bank = VIEW_NONE;
+    c->view_at = NULL;
     return ok;
 }
 
@@ -135,20 +124,20 @@ void a26_maps_sync(Atari2600State *s) {
     for (int i = 0; i < 2; i++)
         if (c->rom_map[i]) { gemu_mapping_remove(c->rom_map[i]); c->rom_map[i] = NULL; }
     const A2600Cart *k = &s->cart;
-    if (s->bus_fast == FAST_PLAIN && k->rom_size == 2048) {
+    if (s->bus_fast == A26_FAST_PLAIN && k->rom_size == 2048) {
         c->rom_map[0] = gemu_space_map_ram(c->bus, 0x1000, 0x800, k->rom, GEMU_MAP_READONLY, 1);
         c->rom_map[1] = gemu_space_map_ram(c->bus, 0x1800, 0x800, k->rom, GEMU_MAP_READONLY, 1);
-    } else if (s->bus_fast == FAST_PLAIN) {
+    } else if (s->bus_fast == A26_FAST_PLAIN) {
         c->rom_map[0] = gemu_space_map_ram(c->bus, 0x1000, 0x1000, k->rom, GEMU_MAP_READONLY, 1);
-    } else if (s->bus_fast == FAST_BANKED) {
-        /* all but the last 64 bytes, which hold the hotspots ($1FF4-$1FFB) */
-        c->rom_bank = k->bank[0];
-        c->rom_map[0] = gemu_space_map_ram(c->bus, 0x1000, 0xFC0, k->rom + (uint32_t)c->rom_bank * 4096u,
+    } else if (s->bus_fast == A26_FAST_BANKED) {
+        /* all but the last 64 bytes, which hold the hotspots */
+        c->rom_at = a26_cart_fast_rom(k);
+        c->rom_map[0] = gemu_space_map_ram(c->bus, 0x1000, 0xFC0, (uint8_t *)c->rom_at,
                                            GEMU_MAP_READONLY, 1);
     }
     for (int i = 0; i < 2; i++)
         if (c->rom_map[i]) gemu_mapping_set_name(c->rom_map[i], "cartridge ROM");
-    c->view_bank = VIEW_NONE;   /* (another cartridge, perhaps) */
+    c->view_at = NULL;   /* (another cartridge, perhaps) */
     a26_fast_refresh(s);
 }
 
@@ -185,21 +174,21 @@ void a26_fast_refresh(Atari2600State *s) {
     A26Core *c = s->core;
     const A2600Cart *k = &s->cart;
     memset(&s->cpu.direct[0x10], 0, 16);
-    if (!c || !c->view || s->bus_fast == FAST_NONE || !k->rom || s->cpu.mem_read != a26_read ||
+    if (!c || !c->view || s->bus_fast == A26_FAST_NONE || !k->rom || s->cpu.mem_read != a26_read ||
         gemu_monitor_has_mem_breakpoints(s->monitor))
         return;
-    uint16_t want = s->bus_fast == FAST_BANKED ? k->bank[0] : VIEW_PLAIN;
-    if (c->view_bank != want) {
-        if (s->bus_fast == FAST_PLAIN) {
-            for (unsigned off = 0; off < 0x1000u; off += k->rom_size)
-                memcpy(c->view + 0x1000u + off, (const uint8_t *)k->rom, (size_t)k->rom_size);
+    const uint8_t *at = a26_cart_fast_rom(k);
+    if (c->view_at != at) {
+        if (s->bus_fast == A26_FAST_PLAIN) {
+            for (unsigned off = 0; off < 0x1000u; off += (unsigned)k->rom_size)
+                memcpy(c->view + 0x1000u + off, at, (size_t)k->rom_size);
         } else {   /* (a 4K bank: within one of the image's segments) */
-            memcpy(c->view + 0x1000u, (const uint8_t *)(k->rom + (uint32_t)want * 4096u), 0xF00u);
+            memcpy(c->view + 0x1000u, at, 0xF00u);
         }
-        c->view_bank = want;
+        c->view_at = at;
     }
     for (unsigned p = 0x10; p < 0x20; p++)
-        if (s->bus_fast == FAST_PLAIN || (p & 0x0Fu) != 0x0Fu)
+        if (s->bus_fast == A26_FAST_PLAIN || (p & 0x0Fu) != 0x0Fu)
             s->cpu.direct[p] = MOS6502_DIRECT_RD;
     s->cpu.mem = c->view;
 }
@@ -212,7 +201,7 @@ void a26_bus_attach(Atari2600State *s) {
     s->cpu.mem_read  = a26_read;
     s->cpu.mem_write = a26_write;
     s->cpu.mem_ud    = s;
-    a26_cart_set_ram_access(ram_peek, ram_poke, s);
+    a26_cart_set_ram_access(&s->cart, ram_peek, ram_poke, s);
 }
 
 /* One instruction, then the WSYNC hold: RDY stays low until the TIA
@@ -221,9 +210,8 @@ void a26_bus_step(Atari2600State *s) {
     mos6502_step(&s->cpu);
     if (s->wsync) {
         s->wsync = false;
-        int left = (TIA_LINE_CLOCKS - s->tia.hctr) % TIA_LINE_CLOCKS;
         uint32_t c0 = s->cpu.cycle_count;
-        s->cpu.cycle_count += (uint32_t)(left + 2) / 3u;
+        s->cpu.cycle_count += tia_wsync_cycles(&s->tia);
         if (s->cpu.cycle_count < c0) s->cpu.cycle_hi++;
     }
     a26_cycles_done(s);

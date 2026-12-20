@@ -196,12 +196,32 @@ static int run_core(const char *core, const char *args) {
 /* The core with args (the command line after the program's name, as
  * typed): started, and on its own from there. */
 static int run_core(const char *core, const char *args) {
+#ifdef GEMU_WIN2
+    /* (no WinExec: LoadModule, the program and a DOS-style parameter block,
+       the command tail a length byte, the text and a CR) */
+    static char tail[128];
+    static UINT show[2];
+    struct { UINT env; LPSTR cmd; UINT FAR *show; DWORD reserved; } pb;
+    size_t n = strlen(args);
+    if (n > 126) n = 126;
+    tail[0] = (char)n;
+    memcpy(tail + 1, args, n);
+    tail[n + 1] = '\r';
+    show[0] = 2;
+    show[1] = (UINT)gemu_win16_show;
+    pb.env = 0;
+    pb.cmd = tail;
+    pb.show = show;
+    pb.reserved = 0;
+    UINT r = (UINT)LoadModule(core, &pb);
+#else
     size_t len = strlen(core) + 1 + strlen(args) + 1;
     char *cmd = malloc(len);
     if (!cmd) return 1;
     snprintf(cmd, len, "%s %s", core, args);
     UINT r = WinExec(cmd, gemu_win16_show);
     free(cmd);
+#endif
     if (r < 32) {
         gemu_err("gemu: can't run %s (%s)\n", core,
                  r == 0 || r == 8 ? "out of memory" :
