@@ -35,13 +35,23 @@ GemuMachine *gemu_machine_new(const char *name) {
     return m;
 }
 
+#ifdef GEMU_REALMODE
+void (*gemu_streams_remove_hook)(GemuDevice *d);
+void (*gemu_streams_free_hook)(GemuMachine *m);
+#endif
+
 void gemu_machine_free(GemuMachine *m) {
     if (!m)
         return;
     while (m->root.last_child)
         gemu_device_destroy(m->root.last_child);
     gemu_screens_free_all(m);
+#ifdef GEMU_REALMODE
+    if (gemu_streams_free_hook)
+        gemu_streams_free_hook(m);
+#else
     gemu_streams_free_all(m);
+#endif
     gemu_lines_free_all(m);
     gemu_sched_free_all(m);
     gemu_space_free_all(m);
@@ -146,7 +156,12 @@ static void unlink_device(GemuDevice *d) {
 static void free_device(GemuDevice *d) {
     if (d->core) {
         gemu_screens_remove_device(d);
+#ifdef GEMU_REALMODE
+        if (gemu_streams_remove_hook)
+            gemu_streams_remove_hook(d);
+#else
         gemu_streams_remove_device(d);
+#endif
         gemu_lines_remove_device(d);
         gemu_sched_remove_device(d);
         gemu_state_free_items(d);

@@ -243,6 +243,7 @@ bool fds_tick(FdsState *f) {
 
 /* ── FDS wavetable synthesizer ───────────────────────────────────────────── */
 
+#ifndef GEMU_REALMODE   /* (GEMU16 real mode: no sound - apu2a03.h) */
 float fds_audio_tick(FdsState *f) {
     static const int8_t mod_delta[8] = {0, 1, 2, 4, 0, -4, -3, -1};
     static const float  master_vol[4] = {1.0f, 0.667f, 0.5f, 0.4f};
@@ -318,6 +319,7 @@ float fds_audio_tick(FdsState *f) {
     out *= master_vol[f->snd_master_vol & 3];
     return out * 0.5f;   /* scaled to ~APU output level */
 }
+#endif
 
 /* ── Register I/O ────────────────────────────────────────────────────────── */
 

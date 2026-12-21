@@ -95,7 +95,9 @@ typedef struct {
 bool    fds_alloc(FdsState *f);
 void    fds_free(FdsState *f);
 
+#ifndef GEMU_REALMODE   /* (GEMU16 real mode: no sound) */
 float   fds_audio_tick(FdsState *f);   /* advance synthesizer one CPU cycle; returns sample */
+#endif
 
 bool    fds_bios_load(FdsState *f, const char *path);
 bool    fds_disk_load(FdsState *f, const char *path);

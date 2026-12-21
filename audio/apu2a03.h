@@ -56,6 +56,18 @@ typedef struct {
     uint8_t  start_delay;         /* $4015 enable: cycles until the first fetch */
 } ApuDmc;
 
+/* Whether the APU makes sound.  (GEMU16 real mode: no - Windows 2 has no
+ * sound output but the speaker's beeps, and for Windows 3.0's real mode the
+ * memory is better spent elsewhere.  The channels still run, as the game
+ * sees them - lengths, $4015, the frame and DMC IRQs - but make no samples,
+ * and nothing does floating point: the C library's float code, fixed in
+ * memory, stays out of the program.) */
+#ifdef GEMU_REALMODE
+#define APU2A03_SOUND 0
+#else
+#define APU2A03_SOUND 1
+#endif
+
 typedef struct Apu2a03 {
     ApuPulse pulse[2];
     ApuTri   tri;
@@ -77,9 +89,12 @@ typedef struct Apu2a03 {
     /* Timing */
     uint64_t cycle;               /* the CPU cycle last ticked; even = "get", odd = "put".
                                    * A machine syncing per access sets it (NES) */
+#if APU2A03_SOUND
     double   clock_pps;            /* cycles per output sample (CPU_HZ / SAMPLE_RATE) */
+#endif
     bool     apu_clk;             /* toggles each CPU cycle */
 
+#if APU2A03_SOUND
     /* Sample generation */
     double   sample_acc;
     float    frame_buf[1024];
@@ -95,6 +110,7 @@ typedef struct Apu2a03 {
     float    ext_in;
     bool     mute_chip;
     bool     mute_out;
+#endif
 
     /* The model: false the 2A03 (NTSC), true the 2A07 (PAL) - its frame
      * counter, noise and DMC rates.  Set after apu2a03_init; kept by reset. */

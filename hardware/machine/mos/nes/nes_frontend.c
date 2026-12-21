@@ -354,6 +354,7 @@ static void nes_cheats_load(NesState *s) {
 }
 
 
+#ifndef GEMU_LITE   /* (GEMU Lite: no monitor commands but the menus' - core/src/lite.c) */
 static void gg_print(NesState *s, const NesCheat *e) {
     uint16_t a; uint8_t v, k; bool h;
     if (!nes_gg_decode(e->code, &a, &v, &k, &h)) return;
@@ -426,8 +427,7 @@ static void nes_gamegenie_cmd(NesState *s, const char *line) {
     gemu_monitor_printf(s->monitor, "gamegenie list [code] | add <code> [name] | delete <code> | on <code> | off <code>\n"
                                     "(Debug > Game Genie in the window does the same)\n");
 }
-
-
+#endif
 
 /* ── FDS media device ────────────────────────────────────────────────────── */
 
@@ -882,6 +882,7 @@ bool nes_ui_load_file(NesState *s, const char *path) {
 }
 
 
+#ifndef GEMU_LITE   /* (GEMU Lite: no monitor commands but the menus' - core/src/lite.c) */
 static GemuMonCmd nes_cmd_savevm(GemuMonitor *mon, const char *args, void *ud) {
     NesState *s = ud;
     char vm_path[256];
@@ -930,9 +931,13 @@ static GemuMonCmd nes_cmd_hexeditor(GemuMonitor *mon, const char *args, void *ud
     gemu_monitor_printf(mon, "hexeditor: not available with this display\n");
     return GEMU_MON_NONE;
 }
+#endif
 
 /* The front end's monitor commands (the console's: machine_nes.c) */
 static void nes_monitor_setup(NesState *s) {
+#ifdef GEMU_LITE
+    (void)s;
+#else
     GemuMonitor *mon = s->monitor;
     gemu_monitor_bind(mon, "savevm",     nes_cmd_savevm,     s);
     gemu_monitor_bind(mon, "loadvm",     nes_cmd_loadvm,     s);
@@ -940,6 +945,7 @@ static void nes_monitor_setup(NesState *s) {
     if (!s->cfg->is_arcade)
         gemu_monitor_bind(mon, "gamegenie", nes_cmd_gamegenie, s);
     gemu_monitor_bind(mon, "hexeditor",  nes_cmd_hexeditor,  s);
+#endif
 }
 
 
@@ -1042,10 +1048,13 @@ void nes_run(NesState *s, const MosConfig *cfg) {
          *   so the queue stays at ~3 frames - emulation locked to the audio
          *   clock.
          * - Audio off / headless: the machine's time. */
+#if APU2A03_SOUND
         if (s->apu.audio_dev) {
             while (gemu_audio_queued(s->apu.audio_dev) > AUDIO_QUEUE_MAX)
                 gemu_sleep_ms(1);
-        } else if (gemu_monitor_is_paused(s->monitor)) {
+        } else
+#endif
+        if (gemu_monitor_is_paused(s->monitor)) {
             if (g_display) gemu_display_wait(g_display);   /* (GEMU: 10 ms) */
             else gemu_sleep_ms(10);
             nes_pace(s, true);

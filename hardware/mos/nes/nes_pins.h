@@ -68,8 +68,10 @@ void        nes_pins_reinsert(NesPins *p);           /* seated straight, every c
 NesPinState nes_pins_get(const NesPins *p, int pin);       /* as it is now, tilt included */
 NesPinState nes_pins_get_user(const NesPins *p, int pin);  /* as set by hand */
 void        nes_pins_set(NesPins *p, int pin, NesPinState st);
+#ifndef GEMU_LITE   /* (GEMU Lite: no tilting) */
 void        nes_pins_set_tilt(NesPins *p, double deg);
 double      nes_pins_lift_mm(const NesPins *p, int pin);   /* how far the tilt raised it */
+#endif
 static inline uint64_t nes_pins_open_mask(const NesPins *p)  { return p->broken | p->tilt_broken; }
 static inline uint64_t nes_pins_flaky_mask(const NesPins *p) {
     return (p->flaky | p->tilt_flaky) & ~nes_pins_open_mask(p);

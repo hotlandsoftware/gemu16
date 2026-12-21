@@ -69,8 +69,10 @@ bool apu2a03_state_add(GemuDevice *d, const char *prefix, Apu2a03 *x) {
     M(fc_mode); M(fc_irq_inhibit); M(fc_irq); M(fc_div); M(fc_step);
     M(fc_write_delay); M(fc_new); M(fc_clear_pending); M(dma_external);
     M(cycle); M(apu_clk);
+#if APU2A03_SOUND   /* (GEMU16 real mode: no sound, no save states either) */
     M(sample_acc);
     ok &= gemu_state_add_named(d, prefix, "fds_in", &x->ext_in, sizeof x->ext_in, 1);
+#endif
     M(sweep_enabled); M(dmc_enabled); M(frame_irq_enabled);
     return ok;
 }

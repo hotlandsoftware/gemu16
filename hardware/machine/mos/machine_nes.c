@@ -148,6 +148,17 @@ static bool nes_cart_insert(NesState *s, const char *path) {
     return true;
 }
 
+#ifdef GEMU_REALMODE
+/* Real mode does no floating point (no sound, no tilt), but the NES's
+ * headers still name float types, and Watcom then has each object ask for
+ * _fltused, whose C library module brings printf's and scanf's float
+ * conversions with it (strtod and the rest: about 7 KB of fixed code).
+ * Answering it here leaves them out: a %f would print nothing, and nothing
+ * here prints one. */
+char nes_no_fltused;
+#pragma aux nes_no_fltused "_fltused_"
+#endif
+
 /* ── CPU memory map ──────────────────────────────────────────────────────── */
 
 
@@ -166,7 +177,9 @@ static GemuSpace *nes_space_ppu(const NesState *s);
 static void nes_lines_irq(NesState *s, bool apu, bool cart);
 static void nes_lines_nmi(NesState *s);
 static GemuMachine *nes_machine(const NesState *s);
+#if APU2A03_SOUND
 static void nes_sound_drain(NesState *s);
+#endif
 static void nes_exec_clock(NesState *s, uint32_t hz);
 
 /* ── Cartridge connector (Debug > Cartridge Pins, nes_pins.h) ─────────────── */
@@ -271,9 +284,13 @@ static void nes_pins_apply(NesState *s) {
         s->pins_bad = nes_pins_any(p);
         bool any = s->pins_bad && !s->cfg->is_arcade;
         nes_ppu_cart_wire(s);
+#if APU2A03_SOUND
         uint64_t open = nes_pins_open_mask(p);
         s->apu.mute_chip = any && (open & NES_PIN_BIT(NP_SOUND_IN)) != 0;
         s->apu.mute_out = any && ((open & NES_PIN_BIT(NP_SOUND_OUT)) || nes_pins_dead(open));
+#else
+        (void)any;
+#endif
         s->apu_deadline = s->ppu_deadline = 0;   /* eager or not may have changed */
         nes_update_irq(s);
     }
@@ -283,7 +300,9 @@ static void nes_pins_apply(NesState *s) {
         /* The APU resamples from the CPU clock: a slower clock makes more
          * output samples per cycle, so pacing to the audio slows everything
          * (and lowers the pitch) as on a real underclocked console. */
+#if APU2A03_SOUND
         s->apu.clock_pps = (double)p->clock_hz / (double)APU2A03_SAMPLE_RATE;
+#endif
     }
 }
 
@@ -352,8 +371,10 @@ static void nes_sync_apu_to_cpu(NesState *s, uint64_t cpu_cycle) {
             s->apu.cycle = s->apu_synced_cpu_cycle;
             apu2a03_run(&s->apu, to);
             s->apu_synced_cpu_cycle = to;
+#if APU2A03_SOUND
             /* a slow clock makes a frame's audio outgrow the buffer */
             if (s->apu.frame_n > 900) nes_sound_drain(s);
+#endif
         }
         nes_dmc_dma_check(s);
         s->apu_deadline = s->apu_synced_cpu_cycle + apu2a03_until_event(&s->apu);
@@ -369,17 +390,23 @@ static void nes_sync_apu_to_cpu(NesState *s, uint64_t cpu_cycle) {
     }
     while (s->apu_synced_cpu_cycle < cpu_cycle) {
         s->apu_synced_cpu_cycle++;
+#if APU2A03_SOUND
         if (!m2)
             s->apu.ext_in = 0.0f;
         else if (cart_ticks)   /* the board's counters, and its audio */
             s->apu.ext_in = nes_cart_tick(&s->cart);
         else if (s->apu.audio_dev && s->fds_enabled)
             s->apu.ext_in = fds_audio_tick(&s->fds);
+#else
+        if (m2 && cart_ticks) nes_cart_tick(&s->cart);   /* the board's counters */
+#endif
         s->apu.cycle = s->apu_synced_cpu_cycle - 1u;   /* tick numbers the cycle */
         apu2a03_tick(&s->apu);
         nes_dmc_dma_check(s);
     }
+#if APU2A03_SOUND
     if (s->apu.frame_n > 900) nes_sound_drain(s);
+#endif
     s->apu_deadline = 0;   /* every cycle, from here on */
     s->apu_syncing = false;
     nes_update_irq(s);
@@ -1243,6 +1270,7 @@ static void nes_cpu_state(void *ud, char *buf, size_t buf_len) {
 }
 
 
+#ifndef GEMU_LITE   /* (GEMU Lite: no monitor commands but the menus' - core/src/lite.c) */
 static GemuMonCmd nes_cmd_mapperdump(GemuMonitor *mon, const char *args, void *ud) {
     NesState *s = ud;
     (void)args;
@@ -1398,7 +1426,7 @@ static GemuMonCmd nes_cmd_cartpin(GemuMonitor *mon, const char *args, void *ud) 
     nes_pins_apply(s);
     return GEMU_MON_NONE;
 }
-
+#endif
 
 /* ── Run loop ────────────────────────────────────────────────────────────── */
 
@@ -1427,11 +1455,13 @@ static void nes_monitor_setup(NesState *s) {
     mm.big_endian = false;
     gemu_monitor_set_memory(mon, &mm);
     gemu_monitor_set_cpu_state_cb(mon, nes_cpu_state, s);
+#ifndef GEMU_LITE
     gemu_monitor_bind(mon, "mapperdump", nes_cmd_mapperdump, s);
     gemu_monitor_bind(mon, "sendkey",    nes_cmd_sendkey,    s);
     gemu_monitor_bind(mon, "ppudump",    nes_cmd_ppudump,    s);
     if (!s->cfg->is_arcade)   /* a VS. board has no cartridge connector */
         gemu_monitor_bind(mon, "cartpin", nes_cmd_cartpin, s);
+#endif
     if (s->cfg->is_arcade)
         nes_vs_monitor_setup(s);
 }
@@ -1477,7 +1507,9 @@ typedef struct NesCore {
     uint64_t     run_start;              /* cycle_count when this run began */
     bool         stopped;                /* the last run ended at a breakpoint or pause */
     /* N5: the APU's sound (expansion audio mixed in) */
+#if APU2A03_SOUND
     GemuStream  *sound;
+#endif
     /* N4: the PPU's picture */
     GemuScreen  *screen;
     uint64_t     frame_seen;             /* ppu.frame when the screen last began one */
@@ -1952,6 +1984,7 @@ GemuScreen *nes_screen(NesState *s) { return s->core ? s->core->screen : NULL; }
  * 2a03,output=midi) taps the APU's register writes; its built-in synth,
  * if it has one, plays here in the APU's place, each note at the sample
  * its register write came in on. */
+#if APU2A03_SOUND
 static void nes_sound_update(void *ud, float *const *out, unsigned n) {
     NesState *s = ud;
     Apu2a03 *a = &s->apu;
@@ -1984,6 +2017,7 @@ static bool nes_sound_build(NesState *s) {
                           s->apu.audio_dev ? nes_sound_out : NULL, s->apu.audio_dev);
     return true;
 }
+#endif
 
 static uint32_t nes_exec_elapsed(void *ud) {
     NesState *s = ud;
@@ -2207,7 +2241,11 @@ static bool nes_core_build(NesState *s) {
     static const GemuExecutorOps exec_ops = { nes_exec_run, nes_exec_elapsed };
     ok = ok && inited && nes_bus_build(s) && nes_lines_build(s) &&
          (c->exec = gemu_executor_new(c->cpu, s->pins.clock_hz, &exec_ops, s)) &&
-         nes_screen_build(s) && nes_sound_build(s);
+         nes_screen_build(s)
+#if APU2A03_SOUND
+         && nes_sound_build(s)
+#endif
+         ;
     if (!inited || !ok || !gemu_machine_start(c->machine)) {
         gemu_err("nes: core machine: %s\n", gemu_machine_error(c->machine)[0]
                 ? gemu_machine_error(c->machine) : "a device couldn't be added");
@@ -2317,7 +2355,9 @@ NesState *nes_core_create(const MosConfig *cfg) {
      * (its registers and IRQ), at its output rate either way: without one
      * it would make a sample every cycle (and tick by tick). */
     uint32_t apu_clock = s->cpu_hz;
+#if APU2A03_SOUND
     s->apu.clock_pps = (double)apu_clock / (double)APU2A03_SAMPLE_RATE;
+#endif
     if (cfg->sound == MOS_SOUND_2A03) {
         if (!apu2a03_init(&s->apu, apu_clock))
             gemu_err("nes: APU audio init failed (continuing silently)\n");
@@ -2401,8 +2441,7 @@ void nes_run_frame(NesState *s) {
              s->cpu.nmi ? 1 : 0, s->cpu.irq ? 1 : 0);
     /* the frame's audio out to the host: the APU's stream, through the mixer */
     nes_sync_apu_to_cpu(s, nes_cycles(s));
-#ifdef GEMU_REALMODE
-    if (!s->apu.audio_dev) return;   /* (no sound to mix: apu2a03.c makes none) */
-#endif
+#if APU2A03_SOUND
     gemu_mixer_run(s->core->machine);
+#endif
 }

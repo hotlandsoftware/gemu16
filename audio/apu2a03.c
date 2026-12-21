@@ -33,6 +33,7 @@ static const FcSteps fc_steps[2] = {
     { 8313, 16627, 24939, 33253, 41565 },    /* 2A07 */
 };
 
+#if APU2A03_SOUND   /* (the channels' output: their sound) */
 static const uint8_t duty_seq[4][8] = {
     {0,1,0,0,0,0,0,0},
     {0,1,1,0,0,0,0,0},
@@ -44,6 +45,7 @@ static const uint8_t tri_seq[32] = {
     15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0,
      0, 1, 2, 3, 4, 5,6,7,8,9,10,11,12,13,14,15
 };
+#endif
 
 /* Frame counter step points (CPU cycles, NTSC) */
 
@@ -64,9 +66,11 @@ static void env_clock(uint8_t *div, uint8_t *dec, bool *start,
     }
 }
 
+#if APU2A03_SOUND
 static uint8_t env_volume(const bool const_vol, uint8_t vol, uint8_t dec) {
     return const_vol ? vol : dec;
 }
+#endif
 
 /* ── Sweep helper ────────────────────────────────────────────────────────── */
 
@@ -83,6 +87,7 @@ static bool sweep_mute(uint16_t period, uint8_t shift, bool neg, int ch) {
     return t > 0x7FF;
 }
 
+#if APU2A03_SOUND
 /* ── Channel output ──────────────────────────────────────────────────────── */
 
 static float pulse_out(const ApuPulse *p, int ch, bool en, bool sweep_enabled) {
@@ -138,6 +143,7 @@ static float mix(float p1, float p2, float tri, float noi, float dmc) {
 
     return pulse_out + tnd_out;
 }
+#endif
 
 /* ── Frame counter sequencer ─────────────────────────────────────────────── */
 
@@ -187,18 +193,6 @@ static void clock_frame(Apu2a03 *a, bool half) {
 }
 
 /* ── APU tick (one CPU cycle) ────────────────────────────────────────────── */
-
-/* Whether output samples are made.  (GEMU16 real mode: only for a sound
- * device - without one, the mixing's float and double arithmetic, in
- * software on a 286 or 386, cost more than the rest of the APU) */
-static inline bool apu_samples(const Apu2a03 *a) {
-#ifdef GEMU_REALMODE
-    return a->audio_dev != NULL;
-#else
-    (void)a;
-    return true;
-#endif
-}
 
 static inline void tick_one(Apu2a03 *a) {
     a->cycle++;
@@ -312,8 +306,8 @@ static inline void tick_one(Apu2a03 *a) {
             a->fc_irq = true;
     }
 
+#if APU2A03_SOUND
     /* Sample generation */
-    if (!apu_samples(a)) return;
     a->sample_acc += 1.0;
     if (a->sample_acc >= a->clock_pps) {
         a->sample_acc -= a->clock_pps;
@@ -331,6 +325,7 @@ static inline void tick_one(Apu2a03 *a) {
             a->frame_buf[a->frame_n++] = s;
         }
     }
+#endif
 }
 
 void apu2a03_tick(Apu2a03 *a) { tick_one(a); }
@@ -378,15 +373,18 @@ static void fast_forward(Apu2a03 *a, uint32_t n) {
         if (a->dmc.buf_empty && a->dmc.bytes_rem > 0) a->dmc.dma_pending = true;
     }
     a->fc_div += n;
-    if (apu_samples(a)) a->sample_acc += (double)n;   /* exact: the same as n additions of 1.0 */
+#if APU2A03_SOUND
+    a->sample_acc += (double)n;   /* exact: the same as n additions of 1.0 */
+#endif
     a->cycle += n;
 }
 
 /* Cycles from now to the next event's tick (1 = the next cycle). */
 static uint64_t next_event(const Apu2a03 *a) {
-    uint64_t d = (uint64_t)1 << 30;
+    uint64_t d = (uint64_t)1 << 30;   /* (no sound: none of the below) */
+#if APU2A03_SOUND
     /* the next output sample: sample_acc + d >= clock_pps */
-    if (apu_samples(a)) {
+    {
         double room = a->clock_pps - a->sample_acc;
         /* (GEMU16: room is a sample's cycles, about 41: through int32_t, an
          * inline conversion, not Watcom's __FDU87 call for uint64_t) */
@@ -394,6 +392,7 @@ static uint64_t next_event(const Apu2a03 *a) {
         if (a->sample_acc + (double)d < a->clock_pps) d++;
         while (d > 1 && a->sample_acc + (double)(d - 1) >= a->clock_pps) d--;
     }
+#endif
 
     const FcSteps *fs = &fc_steps[a->pal];
     /* (GEMU16: Watcom wants constant auto initialisers: fill by hand) */
@@ -629,20 +628,26 @@ void apu2a03_dmc_fill(Apu2a03 *a, uint8_t byte) {
 /* ── SDL audio output ────────────────────────────────────────────────────── */
 
 void apu2a03_flush(Apu2a03 *a) {
+#if !APU2A03_SOUND
+    (void)a;
+#else
     if (!a->audio_dev || a->frame_n == 0) {
         a->frame_n = 0;
         return;
     }
     gemu_audio_queue(a->audio_dev, a->frame_buf, a->frame_n);
     a->frame_n = 0;
+#endif
 }
 
 /* ── Init / reset / destroy ──────────────────────────────────────────────── */
 
 void apu2a03_reset(Apu2a03 *a) {
     /* Silence all channels, keep audio device and external hooks */
+#if APU2A03_SOUND
     GemuAudioOut *dev = a->audio_dev;
     double pps              = a->clock_pps;
+#endif
     uint8_t (*mr)(uint16_t, void*) = a->mem_read;
     void *mu = a->mem_ud;
     void (*tap)(uint16_t, uint8_t, void*) = a->write_tap;
@@ -656,8 +661,10 @@ void apu2a03_reset(Apu2a03 *a) {
     memset(a, 0, sizeof(*a));
     a->dma_external = dma_external;
     a->pal          = pal;
+#if APU2A03_SOUND
     a->audio_dev    = dev;
     a->clock_pps    = pps;
+#endif
     a->mem_read     = mr;
     a->mem_ud       = mu;
     a->write_tap    = tap;
@@ -682,13 +689,22 @@ bool apu2a03_init(Apu2a03 *a, uint32_t cpu_clock_hz) {
     a->sweep_enabled = true;
     a->dmc_enabled = true;
     a->frame_irq_enabled = true;
+#if !APU2A03_SOUND
+    (void)cpu_clock_hz;
+    return true;                       /* (nothing to open) */
+#else
     a->clock_pps     = (double)cpu_clock_hz / (double)APU2A03_SAMPLE_RATE;
 
     a->audio_dev = gemu_audio_open("apu", (int)APU2A03_SAMPLE_RATE);
     return a->audio_dev != NULL;
+#endif
 }
 
 void apu2a03_destroy(Apu2a03 *a) {
+#if !APU2A03_SOUND
+    (void)a;
+#else
     gemu_audio_close(a->audio_dev);
     a->audio_dev = NULL;
+#endif
 }

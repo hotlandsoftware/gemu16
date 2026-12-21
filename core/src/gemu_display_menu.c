@@ -305,7 +305,7 @@ const char *gemu_display_about_text(void) {
     return "GEMU Lite " GEMU_VERSION_STR " - Generic EMUlator\n"
            "\n"
            "Emulating everything in existence!\n"
-           "(Real Mode: no monitor, save states or screenshots)\n"
+           "Real Mode Edition\n"
            "\n"
            "Build date: " __DATE__;
 #else

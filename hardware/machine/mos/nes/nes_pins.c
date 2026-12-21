@@ -87,7 +87,11 @@ void nes_pins_init(NesPins *p, uint32_t clock_hz) {
 
 void nes_pins_reinsert(NesPins *p) {
     p->broken = p->flaky = 0;
+#ifdef GEMU_LITE
+    p->tilt_broken = p->tilt_flaky = 0;   /* (no tilt: below) */
+#else
     nes_pins_set_tilt(p, 0.0);
+#endif
     p->version++;
 }
 
@@ -118,6 +122,8 @@ NesPinState nes_pins_get_user(const NesPins *p, int pin) {
 #define LIFT_FLAKY_MM  0.75
 #define LIFT_OPEN_MM   1.5
 
+#ifndef GEMU_LITE   /* (GEMU Lite: only the cartpin command tilts - none there - and
+                       the sine would bring in the C library's floating point) */
 double nes_pins_lift_mm(const NesPins *p, int pin) {
     if (pin < 1 || pin > NES_PINS_N || p->tilt_deg == 0.0) return 0.0;
     int col = (pin - 1) % 30;                       /* 0 at the pin 1/31 end */
@@ -137,6 +143,7 @@ void nes_pins_set_tilt(NesPins *p, double deg) {
     }
     p->version++;
 }
+#endif
 
 void nes_pins_set(NesPins *p, int pin, NesPinState st) {
     if (pin < 1 || pin > NES_PINS_N) return;

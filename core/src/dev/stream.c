@@ -69,6 +69,9 @@ GemuStream *gemu_stream_new(GemuDevice *d, const char *name, unsigned outputs, u
     for (GemuStream *x = m->streams; x; x = x->next)
         if (x->dev == d && !strcmp(x->name, name))
             return NULL;
+#ifdef GEMU_REALMODE
+    gemu_streams_hook();
+#endif
     GemuStream *s = calloc(1, sizeof *s);
     if (!s)
         return NULL;
@@ -141,6 +144,9 @@ void gemu_streams_after_load(GemuMachine *m) {
 void gemu_mixer_set_output(GemuMachine *m, uint32_t rate, unsigned channels,
                            void (*sink)(void *ud, const float *samples, size_t frames), void *ud) {
     GemuMixer *x = &m->mixer;
+#ifdef GEMU_REALMODE
+    gemu_streams_hook();
+#endif
     x->rate = rate;
     x->channels = channels == 2 ? 2 : 1;
     x->sink = sink;
@@ -320,6 +326,13 @@ static void free_stream(GemuStream *s) {
     free(s->buf[1]);
     free(s);
 }
+
+#ifdef GEMU_REALMODE
+void gemu_streams_hook(void) {
+    gemu_streams_remove_hook = gemu_streams_remove_device;
+    gemu_streams_free_hook = gemu_streams_free_all;
+}
+#endif
 
 void gemu_streams_remove_device(GemuDevice *d) {
     for (GemuStream **pp = &d->machine->streams; *pp;) {

@@ -187,6 +187,15 @@ void gemu_screens_free_all(GemuMachine *m);
 /* stream.c: drop a device's streams (on destroy), and all of them. */
 void gemu_streams_remove_device(GemuDevice *d);
 void gemu_streams_free_all(GemuMachine *m);
+#ifdef GEMU_REALMODE
+/* In real mode device.c reaches those two through these, which stream.c sets
+ * when a machine first makes a stream or a mixer output: a machine with no
+ * sound (the NES there) then links no stream.c, nor the C library's floating
+ * point its mixer brings. */
+extern void (*gemu_streams_remove_hook)(GemuDevice *d);
+extern void (*gemu_streams_free_hook)(GemuMachine *m);
+void gemu_streams_hook(void);
+#endif
 /* After a load: every stream and the mixer start again from now. */
 void gemu_streams_after_load(GemuMachine *m);
 /* scheduler.c: a * b / c exactly (c not 0; GEMU's 128-bit arithmetic),

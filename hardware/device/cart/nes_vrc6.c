@@ -36,6 +36,9 @@ static float vrc6_tick(NesCart *c) {
         }
     }
 
+#ifdef GEMU_REALMODE
+    return 0.0f;   /* (GEMU16 real mode: no sound - apu2a03.h - so no audio timers) */
+#else
     if (v->halt) return 0.0f;
 
     float p1 = 0.0f;
@@ -86,6 +89,7 @@ static float vrc6_tick(NesCart *c) {
      * sawtooth is scaled to about one 2A03 pulse at full volume. */
     float pulse = (p1 + p2 > 0.0f) ? 95.88f / (8128.0f / (p1 + p2) + 100.0f) : 0.0f;
     return pulse + saw * (0.15f / 31.0f);
+#endif
 }
 
 static bool vrc6_write(NesCart *c, uint16_t addr, uint8_t val) {
