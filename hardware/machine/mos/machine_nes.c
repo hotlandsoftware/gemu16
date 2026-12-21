@@ -1743,6 +1743,8 @@ static void nes_exec_clock(NesState *s, uint32_t hz) {
  * colours its palette - GEMU's ARGB frame is that, coloured.) */
 static void nes_screen_update(void *ud, GemuBitmap *bmp, const GemuRect *clip) {
     const NesState *s = ud;
+    if (bmp->pix == s->ppu.pixels)   /* (GEMU16 real mode: the PPU's own frame) */
+        return;
     for (int y = clip->y0; y < clip->y1; y++) {
         const uint8_t *in = s->ppu.pixels + (size_t)y * RP2C02_WIDTH;
         uint8_t *out = bmp->rows[y];
@@ -1767,9 +1769,17 @@ static void nes_screen_frame(NesState *s) {
 
 static bool nes_screen_build(NesState *s) {
     NesCore *c = s->core;
-    if (!(c->screen = gemu_screen_new(c->ppu, "screen")) ||
-        !gemu_screen_set_size(c->screen, RP2C02_WIDTH, RP2C02_HEIGHT))
+    if (!(c->screen = gemu_screen_new(c->ppu, "screen")))
         return false;
+#ifdef GEMU_REALMODE
+    /* (GEMU16 real mode: the screen's bitmap is the PPU's frame, 61 KB
+     * saved; the palette's mask drops the emphasis bits) */
+    if (!gemu_screen_set_size_shared(c->screen, RP2C02_WIDTH, RP2C02_HEIGHT, s->ppu.pixels))
+        return false;
+#else
+    if (!gemu_screen_set_size(c->screen, RP2C02_WIDTH, RP2C02_HEIGHT))
+        return false;
+#endif
     gemu_screen_set_update(c->screen, nes_screen_update, s);
     gemu_screen_set_palette(c->screen, rp2c02_rgb(&s->ppu), 64);
     nes_screen_timing(s, s->pins.clock_hz);

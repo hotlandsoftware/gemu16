@@ -1,7 +1,14 @@
+#include "programs.h"
+#ifdef WITH_VIP
 #include "vip.h"
-#ifndef GEMU_REALMODE
+#endif
+#ifdef WITH_DEST
 #include "destroyer.h"
+#endif
+#ifdef WITH_ST2
 #include "studio2.h"
+#endif
+#ifdef WITH_PECOM
 #include "pecom.h"
 #endif
 #include "romdb.h"
@@ -14,13 +21,12 @@
 #include <string.h>
 #include <sys/stat.h>
 
-/* PM(x): x but in Windows 3.0 real mode's build, which has room only for
- * the VIP (src/machines.inc's GEMU_MACHINE_PM). */
-#ifdef GEMU_REALMODE
-#define PM(...)
-#define DEFAULT_MACHINE "vip"
+/* GEMU_IN(PROGRAM, x): x if this build has src/machines.inc's PROGRAM's
+ * machines (every build has all, but the real-mode builds' programs:
+ * src/programs.h).  DEFAULT_MACHINE: the one without -M. */
+#ifdef GEMU_PROGRAM_DEFAULT
+#define DEFAULT_MACHINE GEMU_PROGRAM_DEFAULT
 #else
-#define PM(...) __VA_ARGS__
 #define DEFAULT_MACHINE "studio2"
 #endif
 
@@ -34,39 +40,39 @@ typedef struct {
 } MachineDef;
 
 static const MachineDef machine_defs[] = {
-    PM({ "altair2",   "destroyer", "cdp1869", "pcspk", "pal"  },)
-    PM({ "apollo80",  "studio2",   "cdp1861", "pcspk", "pal"  },)
-    PM({ "cm1200",    "studio2",   "cdp1861", "pcspk", "pal"  },)
-    PM({ "destroyer", "destroyer", "cdp1869", "pcspk", "pal"  },)
-    PM({ "mpt02",     "studio2",   "cdp1861", "pcspk", "pal"  },)
-    PM({ "mpt02j",    "studio2",   "cdp1861", "pcspk", "pal"  },)
-    PM({ "mtc9016",   "studio2",   "cdp1861", "pcspk", "pal"  },)
-    PM({ "pecom32",   "pecom32",   "cdp1869", "pcspk", "pal"  },)
-    PM({ "pecom64",   "pecom32",   "cdp1869", "pcspk", "pal"  },)
-    { "rca",       "rca",       NULL,      NULL,    "ntsc" },
-    PM({ "sm1200",    "studio2",   "cdp1861", "pcspk", "pal"  },)
-    PM({ "studio2",   "studio2",   "cdp1861", "pcspk", "ntsc" },)
-    { "vip",       "vip",       "cdp1861", "pcspk", "ntsc" },
-    PM({ "visicom",   "studio2",   "cdp1861", "pcspk", "ntsc" },)
+    GEMU_IN(DEST, { "altair2",   "destroyer", "cdp1869", "pcspk", "pal"  },)
+    GEMU_IN(ST2, { "apollo80",  "studio2",   "cdp1861", "pcspk", "pal"  },)
+    GEMU_IN(ST2, { "cm1200",    "studio2",   "cdp1861", "pcspk", "pal"  },)
+    GEMU_IN(DEST, { "destroyer", "destroyer", "cdp1869", "pcspk", "pal"  },)
+    GEMU_IN(ST2, { "mpt02",     "studio2",   "cdp1861", "pcspk", "pal"  },)
+    GEMU_IN(ST2, { "mpt02j",    "studio2",   "cdp1861", "pcspk", "pal"  },)
+    GEMU_IN(ST2, { "mtc9016",   "studio2",   "cdp1861", "pcspk", "pal"  },)
+    GEMU_IN(PECOM, { "pecom32",   "pecom32",   "cdp1869", "pcspk", "pal"  },)
+    GEMU_IN(PECOM, { "pecom64",   "pecom32",   "cdp1869", "pcspk", "pal"  },)
+    GEMU_IN(NONE, { "rca",       "rca",       NULL,      NULL,    "ntsc" },)
+    GEMU_IN(ST2, { "sm1200",    "studio2",   "cdp1861", "pcspk", "pal"  },)
+    GEMU_IN(ST2, { "studio2",   "studio2",   "cdp1861", "pcspk", "ntsc" },)
+    GEMU_IN(VIP, { "vip",       "vip",       "cdp1861", "pcspk", "ntsc" },)
+    GEMU_IN(ST2, { "visicom",   "studio2",   "cdp1861", "pcspk", "ntsc" },)
 };
 
 /* ── Device registry ─────────────────────────────────────────────────────── */
 
 static const GemuDevDesc machines[] = {
-    PM({ "altair2", "Cidelsa Altair II (1981)" },)
-    PM({ "apollo80", "Academy Apollo 80 (1978) [working]" },)
-    PM({ "cm1200", "Conic M-1200 (1978) (alias for studio2)" },)
-    PM({ "destroyer", "Cidelsa Destroyer (1981)" },)
-    PM({ "mpt02", "Victory MPT-02 (1978) (alias for studio2)" },)
-    PM({ "mpt02j", "Hanimex MPT-02 (1978) (alias for studio2)" },)
-    PM({ "mtc9016", "Mustang 9016 (1978) (alias for studio2)" },)
-    PM({ "pecom32", "Pecom 32 (1985)" },)
-    PM({ "pecom64", "Pecom 64 (1985) (alias for pecom32)" },)
-    { "rca", "Generic RCA COSMAC machine (flat 64 KB) [preliminary]" },
-    PM({ "sm1200", "Sheen M1200 (1978) (alias for studio2)" },)
-    PM({ "studio2", "RCA Studio II (1977)" },)
-    { "vip", "RCA COSMAC VIP (1977)" },
-    PM({ "visicom", "Visicom COM-100 (1978) (alias for studio2) [working]" },)
+    GEMU_IN(DEST, { "altair2", "Cidelsa Altair II (1981)" },)
+    GEMU_IN(ST2, { "apollo80", "Academy Apollo 80 (1978) [working]" },)
+    GEMU_IN(ST2, { "cm1200", "Conic M-1200 (1978) (alias for studio2)" },)
+    GEMU_IN(DEST, { "destroyer", "Cidelsa Destroyer (1981)" },)
+    GEMU_IN(ST2, { "mpt02", "Victory MPT-02 (1978) (alias for studio2)" },)
+    GEMU_IN(ST2, { "mpt02j", "Hanimex MPT-02 (1978) (alias for studio2)" },)
+    GEMU_IN(ST2, { "mtc9016", "Mustang 9016 (1978) (alias for studio2)" },)
+    GEMU_IN(PECOM, { "pecom32", "Pecom 32 (1985)" },)
+    GEMU_IN(PECOM, { "pecom64", "Pecom 64 (1985) (alias for pecom32)" },)
+    GEMU_IN(NONE, { "rca", "Generic RCA COSMAC machine (flat 64 KB) [preliminary]" },)
+    GEMU_IN(ST2, { "sm1200", "Sheen M1200 (1978) (alias for studio2)" },)
+    GEMU_IN(ST2, { "studio2", "RCA Studio II (1977)" },)
+    GEMU_IN(VIP, { "vip", "RCA COSMAC VIP (1977)" },)
+    GEMU_IN(ST2, { "visicom", "Visicom COM-100 (1978) (alias for studio2) [working]" },)
 };
 static const GemuDevDesc cpus[] = {
     {"cdp1802", "RCA CDP1802 COSMAC"},
@@ -104,15 +110,16 @@ static const GemuArgsDef def = {
         "  -soundhw NAME    Sound hardware     (use -soundhw ? to list)\n"
         "  -tape FILE       Insert a cassette tape (raw binary, loaded at 0x0000)\n"
         "  -tape ADDR:FILE  Insert a cassette tape at the given load address\n"
-   PM(  "  -cartridge FILE  Insert a cartridge (Studio II; raw binary or ST2 format)\n")
+   GEMU_IN(ST2, "  -cartridge FILE  Insert a cartridge (Studio II; raw binary or ST2 format)\n")
         "ADDR is decimal, or hexadecimal after 0x.  One letter before a colon is\n"
         "a drive: C:\\VIP\\GAME.BIN, 0x0200:C:\\VIP\\GAME.BIN.\n"
         "\nExample commands:\n"
+   GEMU_IN(VIP,
         "  GEMU -M vip -device vip-keypad -rom GAME.BIN\n"
         "  GEMU -M vip -vga cdp1869 -rom FPBCOLOR.BIN\n"
         "  GEMU -M vip -device keypad -rom 0x8000:MONITOR.ROM -rom 0x0000:CHIP8.BIN\n"
-        "       -rom 0x0200:GAME.CH8   (with nothing at 0x0000: the monitor)\n"
-   PM(  "  GEMU -M studio2 -rom C:\\ROMS\\STUDIO2 -cartridge GAME.ST2\n"),
+        "       -rom 0x0200:GAME.CH8   (with nothing at 0x0000: the monitor)\n")
+   GEMU_IN(ST2, "  GEMU -M studio2 -rom C:\\ROMS\\STUDIO2 -cartridge GAME.ST2\n"),
 };
 
 /* ── ROM load helper ─────────────────────────────────────────────────────── */
@@ -319,29 +326,46 @@ int rca_setup(int argc, char *argv[]) {
         return 1;
     }
 
-#ifndef GEMU_REALMODE
-    if (cfg.machine == RCA_MACHINE_PECOM32) {
+    switch (cfg.machine) {
+#ifdef WITH_PECOM
+    case RCA_MACHINE_PECOM32: {
         RcaPecom32State *s = rca_pecom32_create(&cfg);
         if (!s) return 1;
         rca_pecom32_run(s, &cfg);
         rca_pecom32_destroy(s);
-    } else if (cfg.machine == RCA_MACHINE_DESTROYER) {
+        break;
+    }
+#endif
+#ifdef WITH_DEST
+    case RCA_MACHINE_DESTROYER: {
         RcaDestroyerState *s = rca_destroyer_create(&cfg);
         if (!s) return 1;
         rca_destroyer_run(s, &cfg);
         rca_destroyer_destroy(s);
-    } else if (cfg.machine == RCA_MACHINE_STUDIO2) {
+        break;
+    }
+#endif
+#ifdef WITH_ST2
+    case RCA_MACHINE_STUDIO2: {
         RcaStudio2State *s = rca_studio2_create(&cfg);
         if (!s) return 1;
         rca_studio2_run(s, &cfg);
         rca_studio2_destroy(s);
-    } else
+        break;
+    }
 #endif
-    {
+#ifdef WITH_VIP
+    case RCA_MACHINE_COSMAC_VIP: {
         RcaVipState *s = rca_vip_create(&cfg);
         if (!s) return 1;
         rca_machine_run(s);
         rca_vip_destroy(s);
+        break;
+    }
+#endif
+    default:                                   /* (not in this program) */
+        gemu_err("gemu: machine '%s' is not available here\n", alias);
+        return 1;
     }
     return 0;
 }

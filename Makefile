@@ -11,10 +11,12 @@
 #   make install-dos    DOS's, and DOS32A.EXE, to $(DOSDESTDIR) (default:
 #                       ~/dosbox-x/GEMUDOS)
 #   make realmode       the Windows programs for Windows 3.0's real mode
-#                       (win /r) and 8086 PCs, in bin/wr; not part of all
+#                       (win /r) and 8086 PCs, in bin/wr: GEMU.EXE and, for
+#                       the cores, programs of a machine or a few
+#                       (REAL_PROGRAMS: GNES.EXE ...); not part of all
 #   make install-realmode  those, to $(WRDESTDIR) (default: ~/dosbox-x/GEMUWR)
-#   make win2           the Windows programs for Windows 2.x and Windows/386
-#                       2.x, in bin/w2; not part of all
+#   make win2           the same for Windows 2.x and Windows/386 2.x, in
+#                       bin/w2; not part of all
 
 WATCOM  ?= /opt/watcom
 OWBIN   := $(WATCOM)/binl64
@@ -373,6 +375,60 @@ install-dos: dos
 	cp bin/dos/GEMU.EXE $(DOS_CORES) bin/dos/DOS32A.EXE tests/data/chip8/DEMO.8O \
 	   tests/data/chip8/BEEP.8O tests/data/rca/VIPDEMO.BIN $(DOSDESTDIR)/
 
+# ── The real-mode programs (src/programs.h) ──────────────────────────────────
+# Real mode (the two builds below) has no room for a family's core: there
+# a program, GPROGRAM.EXE, has one machine or a few.  REAL_PROGRAMS: the ones
+# built; for each, its family, the machines.inc PROGRAMs it has (_WITH), the
+# machine it runs without -M, its description and the sources it needs (its
+# family's src/FAMILY_setup.c and src/main.c built for it alone).  Some need
+# large-frame EMS, in Windows 2 or 3.0 real mode alike.
+REAL_PROGRAMS := GCHIP8 GVIP GST2 GNES
+GCHIP8_FAMILY  := chip8
+GCHIP8_WITH    := CHIP8
+GCHIP8_DEFAULT := chip8
+GCHIP8_DESC    := GEMU: CHIP-8
+GCHIP8_SRCS    := $(CHIP8_FAM_SRCS)
+GVIP_FAMILY    := rca
+GVIP_WITH      := VIP
+GVIP_DEFAULT   := vip
+GVIP_DESC      := GEMU: RCA COSMAC VIP
+GVIP_SRCS      := $(filter-out %/machine_pecom.c %/machine_destroyer.c %/machine_studio2.c,$(RCA_FAM_SRCS))
+GST2_FAMILY    := rca
+GST2_WITH      := ST2
+GST2_DEFAULT   := studio2
+GST2_DESC      := GEMU: RCA Studio II
+GST2_SRCS      := $(filter-out %/machine_pecom.c %/machine_destroyer.c %/machine_vip.c %/vip_tape.c,$(RCA_FAM_SRCS))
+GNES_FAMILY    := mos
+GNES_WITH      := NES
+GNES_DEFAULT   := nes
+GNES_DESC      := GEMU: Nintendo Entertainment System
+GNES_SRCS      := cpu/mos/mos6502.c cpu/mos/mos6502_dev.c cpu/mos/mos6502_state.c $(NES_SRCS)
+
+# The code, moveable (core/include/gemu/codeseg.h): each object's functions
+# in OBJECT_CODE (class CODE), its -zc strings and constants in OBJECT_STR
+# (class FIXED_CODE); the links (link_wr, link_w2) make class CODE moveable,
+# discardable and loaded when called, but the C library's _TEXT
+REAL_SEG = -nt=$(basename $(notdir $@))_STR -nc=FIXED_CODE \
+           '-dGEMU_CODESEG="$(basename $(notdir $@))_CODE"' -fi=core/include/gemu/codeseg.h
+
+# real_program(BUILD, PROGRAM, FLAGS, LINK'S OTHER INPUTS): BUILD's (wr, w2)
+# PROGRAM.EXE, from src/main.c and its family's setup built for it
+# (build/BUILD/PROGRAM/: its defines, as src/programs.h says) and its
+# sources' objects as BUILD's own
+real_defines = -dHAVE_$(shell echo $($(1)_FAMILY) | tr a-z A-Z) -dGEMU_ONLY $(patsubst %,-dWITH_%,$($(1)_WITH)) \
+               '-dGEMU_PROGRAM="$(1)"' '-dGEMU_PROGRAM_DEFAULT="$($(1)_DEFAULT)"'
+define real_program
+build/$(1)/$(2)/main.obj: src/main.c src/machines.inc src/programs.h $$(HDRS) Makefile
+	@mkdir -p $$(dir $$@)
+	INCLUDE='$$(subst ;,:,$$(WINC))' $$(OWBIN)/wcc $$($(3)) $$(REAL_SEG) -zc -zt=32 $$(call real_defines,$(2)) -fo=$$@ $$<
+build/$(1)/$(2)/setup.obj: src/$$($(2)_FAMILY)_setup.c src/programs.h $$(HDRS) Makefile
+	@mkdir -p $$(dir $$@)
+	INCLUDE='$$(subst ;,:,$$(WINC))' $$(OWBIN)/wcc $$($(3)) $$(REAL_SEG) -zc -zt=32 $$(call real_defines,$(2)) -fo=$$@ $$<
+bin/$(1)/$(2).EXE: build/$(1)/$(2)/main.obj build/$(1)/$(2)/setup.obj \
+                   $$(patsubst %.c,build/$(1)/%.obj,$$(filter-out src/%,$$($(2)_SRCS))) $(4)
+	$$(call link_$(1),$$@,$(2),$$($(2)_DESC),$$(filter-out %/win2_crt.obj,$$(filter %.obj,$$^)))
+endef
+
 # ── Windows 3.0 real mode (bin/wr) ───────────────────────────────────────────
 # The Windows programs again, for win /r: 8086 code (-0: real mode is what
 # Windows 3.0 runs in on an 8088 or 8086), GEMU_REALMODE defined, and not
@@ -384,37 +440,45 @@ WR_FLAGS := $(subst -2 ,-0 ,$(CFLAGS)) -bt=windows -zWs -dGEMU_REALMODE -dGEMU_L
 # left out, lite.c's stand-ins in their place.
 LITE_OUT := core/src/monitor_dev.c core/src/monitor_symbols.c core/src/monitor_win16.c \
             core/src/screendump.c core/src/drive.c hardware/romdb.c core/src/sha256.c
-WR_SHARED_SRCS := $(filter-out $(LITE_OUT),$(SHARED_SRCS)) core/src/lite.c
+WR_SHARED_SRCS := $(filter-out $(LITE_OUT),$(SHARED_SRCS)) core/src/lite.c core/src/rm_alloc.c
 wr = $(patsubst build/%,build/wr/%,$(1))
-$(call wr,$(MON_OBJS) $(RCA_MACHINE_OBJS)): WR_FLAGS += -zc -zt=32
+$(call wr,$(MON_OBJS) $(RCA_MACHINE_OBJS) $(MOS_MACHINE_OBJS)): WR_FLAGS += -zc -zt=32
 $(call wr,$(CORE_ZC_OBJS)): WR_FLAGS += -zc
-# (no GCMOS: see link_wr)
-WR_CORES := bin/wr/GCCHIP8.EXE bin/wr/GCRCA.EXE
+$(call wr,$(NES_SRCS:%.c=build/%.obj)): WR_FLAGS += -op
+$(call wr,build/vga/mos/rp2c02.obj build/audio/apu2a03.obj build/hardware/machine/mos/machine_nes.obj \
+          build/cpu/mos/mos6502.obj): WR_FLAGS += -oe=40
+# the programs (above), not the cores: see link_wr
+WR_CORES := $(REAL_PROGRAMS:%=bin/wr/%.EXE)
 realmode: bin/wr/GEMU.EXE $(WR_CORES)
 
 build/wr/%.obj: %.c $(HDRS) Makefile
 	@mkdir -p $(dir $@)
-	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(WR_FLAGS) -fo=$@ $<
+	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(WR_FLAGS) $(REAL_SEG) -fo=$@ $<
 build/wr/src/main_%.obj: src/main.c src/machines.inc $(HDRS) Makefile
 	@mkdir -p $(dir $@)
-	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(WR_FLAGS) -dHAVE_$(shell echo $* | tr a-z A-Z) -fo=$@ $<
+	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(WR_FLAGS) $(REAL_SEG) -dHAVE_$(shell echo $* | tr a-z A-Z) -fo=$@ $<
 build/wr/src/launcher.obj: src/machines.inc
 build/wr/gemu16.lib: $(WR_SHARED_SRCS:%.c=build/wr/%.obj)
 	rm -f $@
 	printf '+%s\n' $^ > build/wr/gemu16.lbc
 	$(OWBIN)/wlib -q -n $@ @build/wr/gemu16.lbc
-# link_wr(EXE, module name, description, objects): link's, without -t.  The
-# code stays fixed, as wlink makes it: real mode would move a moveable code
-# segment, or discard and reload one, but nothing updates the far pointers
-# to its functions kept in data (devices', callbacks, the C library's own),
-# nor to -zc's strings in it.  So GCMOS, 520 KB of code, isn't built: it
-# can't fit in real mode's 640 KB, and GCRCA has only the VIP.
+# link_wr(EXE, module name, description, objects): link's, without -t, and
+# the code moveable and discardable (REAL_SEG), loaded only when called:
+# Windows keeps what runs, as there's room, in 640 KB with the data.  Far
+# calls and far pointers to the code are by the entry table (Windows
+# updates it), -zc's strings and tables stay where they are (fixed).  The
+# C library's code is fixed: its far pointers (its exit list ...) to it.
+# core/src/rm_alloc.c's malloc, calloc, realloc and free replace the C
+# library's (wlink's W1027, "redefinition ignored", says so: not shown).
+# Still no cores (GCMOS is 520 KB of code), but programs, a machine or a few.
 define link_wr
 	@mkdir -p bin/wr
 	{ echo "system windows"; echo "name $(1)"; \
 	  echo "option quiet, map=build/wr/$(2).map, modname=$(2)"; \
 	  echo "option description '$(3)'"; \
-	  echo "option stack=16384, heapsize=4096"; \
+	  echo "option stack=16384, heapsize=4096"; echo "disable 1027"; \
+	  echo "segment class 'CODE' moveable discardable loadoncall"; \
+	  echo "segment _TEXT fixed preload"; \
 	  printf 'file %s\n' $(4); \
 	  echo "library build/wr/gemu16.lib"; } > build/wr/$(2).lnk
 	$(OWBIN)/wlink @build/wr/$(2).lnk
@@ -422,12 +486,7 @@ define link_wr
 endef
 bin/wr/GEMU.EXE: build/wr/src/launcher.obj build/wr/gemu16.lib build/gemu16.res
 	$(call link_wr,$@,GEMU,GEMU - Generic EMUlator,build/wr/src/launcher.obj)
-bin/wr/GCCHIP8.EXE: build/wr/src/main_chip8.obj $(CHIP8_FAM_SRCS:%.c=build/wr/%.obj) build/wr/gemu16.lib build/gemu16.res
-	$(call link_wr,$@,GCCHIP8,GEMU core: CHIP-8,$(filter %.obj,$^))
-# (the VIP only, for room: see src/rca_setup.c)
-WR_RCA_SRCS := $(filter-out %/machine_pecom.c %/machine_destroyer.c %/machine_studio2.c,$(RCA_FAM_SRCS))
-bin/wr/GCRCA.EXE: build/wr/src/main_rca.obj $(WR_RCA_SRCS:%.c=build/wr/%.obj) build/wr/gemu16.lib build/gemu16.res
-	$(call link_wr,$@,GCRCA,GEMU core: RCA COSMAC,$(filter %.obj,$^))
+$(foreach p,$(REAL_PROGRAMS),$(eval $(call real_program,wr,$(p),WR_FLAGS,build/wr/gemu16.lib build/gemu16.res)))
 install-realmode: realmode
 	mkdir -p $(WRDESTDIR)
 	cp bin/wr/GEMU.EXE $(WR_CORES) tests/data/chip8/DEMO.8O tests/data/chip8/BEEP.8O \
@@ -447,18 +506,21 @@ install-realmode: realmode
 # - no resources: Windows 2's icons aren't 3.0's, the only resource there is.
 W2_FLAGS := $(subst -2 ,-0 ,$(CFLAGS)) -bt=windows -zWs -dGEMU_REALMODE -dGEMU_LITE -dGEMU_WIN2 -fpc
 w2 = $(patsubst build/%,build/w2/%,$(1))
-$(call w2,$(MON_OBJS) $(RCA_MACHINE_OBJS)): W2_FLAGS += -zc -zt=32
+$(call w2,$(MON_OBJS) $(RCA_MACHINE_OBJS) $(MOS_MACHINE_OBJS)): W2_FLAGS += -zc -zt=32
 $(call w2,$(CORE_ZC_OBJS)): W2_FLAGS += -zc
-W2_CORES := bin/w2/GCCHIP8.EXE bin/w2/GCRCA.EXE
+$(call w2,$(NES_SRCS:%.c=build/%.obj)): W2_FLAGS += -op
+$(call w2,build/vga/mos/rp2c02.obj build/audio/apu2a03.obj build/hardware/machine/mos/machine_nes.obj \
+          build/cpu/mos/mos6502.obj): W2_FLAGS += -oe=40
+W2_CORES := $(REAL_PROGRAMS:%=bin/w2/%.EXE)
 W2_SHARED_SRCS := $(WR_SHARED_SRCS) core/src/ini_dos.c
 win2: bin/w2/GEMU.EXE $(W2_CORES)
 
 build/w2/%.obj: %.c $(HDRS) Makefile
 	@mkdir -p $(dir $@)
-	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(W2_FLAGS) -fo=$@ $<
+	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(W2_FLAGS) $(REAL_SEG) -fo=$@ $<
 build/w2/src/main_%.obj: src/main.c src/machines.inc $(HDRS) Makefile
 	@mkdir -p $(dir $@)
-	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(W2_FLAGS) -dHAVE_$(shell echo $* | tr a-z A-Z) -fo=$@ $<
+	INCLUDE='$(subst ;,:,$(WINC))' $(OWBIN)/wcc $(W2_FLAGS) $(REAL_SEG) -dHAVE_$(shell echo $* | tr a-z A-Z) -fo=$@ $<
 build/w2/src/launcher.obj: src/machines.inc
 build/w2/gemu16.lib: $(W2_SHARED_SRCS:%.c=build/w2/%.obj)
 	rm -f $@
@@ -470,17 +532,16 @@ define link_w2
 	{ echo "system windows2"; echo "name $(1)"; \
 	  echo "option quiet, map=build/w2/$(2).map, modname=$(2)"; \
 	  echo "option description '$(3)'"; \
-	  echo "option stack=16384, heapsize=4096"; \
+	  echo "option stack=16384, heapsize=4096"; echo "disable 1027"; \
+	  echo "segment class 'CODE' moveable discardable loadoncall"; \
+	  echo "segment _TEXT fixed preload"; \
 	  printf 'file %s\n' build/w2/core/src/win2_crt.obj $(4); \
 	  echo "library build/w2/gemu16.lib"; } > build/w2/$(2).lnk
 	$(OWBIN)/wlink @build/w2/$(2).lnk
 endef
 bin/w2/GEMU.EXE: build/w2/src/launcher.obj build/w2/core/src/win2_crt.obj build/w2/gemu16.lib
 	$(call link_w2,$@,GEMU,GEMU - Generic EMUlator,build/w2/src/launcher.obj)
-bin/w2/GCCHIP8.EXE: build/w2/src/main_chip8.obj $(CHIP8_FAM_SRCS:%.c=build/w2/%.obj) build/w2/core/src/win2_crt.obj build/w2/gemu16.lib
-	$(call link_w2,$@,GCCHIP8,GEMU core: CHIP-8,$(filter-out %/win2_crt.obj,$(filter %.obj,$^)))
-bin/w2/GCRCA.EXE: build/w2/src/main_rca.obj $(WR_RCA_SRCS:%.c=build/w2/%.obj) build/w2/core/src/win2_crt.obj build/w2/gemu16.lib
-	$(call link_w2,$@,GCRCA,GEMU core: RCA COSMAC,$(filter-out %/win2_crt.obj,$(filter %.obj,$^)))
+$(foreach p,$(REAL_PROGRAMS),$(eval $(call real_program,w2,$(p),W2_FLAGS,build/w2/core/src/win2_crt.obj build/w2/gemu16.lib)))
 
 # ── MS-DOS (bin/dos) ─────────────────────────────────────────────────────────
 # The same programs, the same sources but for the platform's (core/src/*_dos.c

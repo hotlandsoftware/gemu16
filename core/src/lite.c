@@ -18,6 +18,7 @@
 #include "monitor_priv.h"
 #include "romdb.h"
 #include "gemu/console.h"
+#include "gemu/drive.h"
 #include "gemu/screendump.h"
 #include "gemu/video_win16.h"
 #include <string.h>
@@ -63,6 +64,40 @@ void gemu_monitor_attach_machine(GemuMonitor *mon, GemuMachine *m, const char *d
 
 bool gemu_screendump_mono(const char *path, const uint8_t *pixels, int w, int h) {
     (void)path; (void)pixels; (void)w; (void)h;
+    return false;
+}
+
+bool gemu_screendump_indexed(const char *path, const uint8_t *px, const uint32_t *pal,
+                             unsigned mask, int w, int h) {
+    (void)path; (void)px; (void)pal; (void)mask; (void)w; (void)h;
+    return false;
+}
+
+/* ── Drives (core/src/drive.c) ───────────────────────────────────────────────
+ * None: no -drive, -fda ... to make one (args.c) */
+
+GemuDrive *gemu_drive_get(GemuDriveInterface iface, int bus, int unit) {
+    (void)iface; (void)bus; (void)unit;
+    return NULL;
+}
+
+bool gemu_drive_check_unclaimed(const char *machine) {
+    (void)machine;
+    return true;
+}
+
+const char *gemu_drive_filename(const GemuDrive *d) {
+    (void)d;
+    return "";
+}
+
+bool gemu_drive_readonly(const GemuDrive *d) {
+    (void)d;
+    return false;
+}
+
+bool gemu_drive_snapshot(const GemuDrive *d) {
+    (void)d;
     return false;
 }
 

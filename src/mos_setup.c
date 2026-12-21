@@ -17,6 +17,19 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "programs.h"
+
+/* What this build has of the family (all but in the real-mode builds'
+ * programs: src/programs.h): the NES's machines, the VT100 terminal (the
+ * Apple I's, the KIM-1's, the generic machine's -device vt100) */
+#if defined(WITH_NES) || defined(WITH_FAMI) || defined(WITH_VS)
+#define MOS_NES
+#endif
+#if defined(WITH_APPLE1) || defined(WITH_KIM1) || defined(WITH_NONE)
+#define MOS_VT100
+#else
+#define vt100_destroy(vt) ((void)(vt))
+#endif
 
 /* GEMU's data/machine/mos XML files: what each machine is, and its
  * defaults (the ones here). */
@@ -271,7 +284,11 @@ static bool attach_device(MosConfig *cfg, bool *want_vt100, const char *name, bo
         return true;
     }
     /* Atari 2600 controllers: one per jack, left first. */
+#ifdef WITH_A2600
     A2600Controller a2600_dev = a26_controller_by_name(name);
+#else
+    A2600Controller a2600_dev = A2600_CTRL_NONE;
+#endif
     if (a2600_dev != A2600_CTRL_NONE) {
         if (cfg->machine != MOS_MACHINE_ATARI2600) {
             gemu_err("gemu: -device %s is supported by atari2600 only\n", name);
@@ -452,6 +469,7 @@ static bool is_help(const char *v) {
     return strcmp(v, "?") == 0 || strcmp(v, "help") == 0;
 }
 
+#ifdef WITH_APPLE1
 /* GEMU's core says so for a machine without -M settings (here the core
  * doesn't take settings). */
 static bool no_settings(const char *opts) {
@@ -466,6 +484,7 @@ static bool no_settings(const char *opts) {
     gemu_err("apple1: core machine: unknown -M setting '%s'; this machine has no settings\n", name);
     return false;
 }
+#endif
 
 /* ── mos_setup ───────────────────────────────────────────────────────────── */
 
@@ -727,6 +746,12 @@ int mos_setup(int argc, char *argv[]) {
     }
 
     Vt100State *vt100 = NULL;
+#ifndef MOS_VT100
+    if (want_vt100) {
+        gemu_err("gemu: -device vt100 is not available here\n");
+        return 1;
+    }
+#else
     GemuSerial  vt100_serial;
     if (want_vt100) {
         /* The Apple I does all its I/O through the terminal, so it's the main
@@ -739,51 +764,85 @@ int mos_setup(int argc, char *argv[]) {
         vt100_as_serial(vt100, &vt100_serial);
         cfg.serial = &vt100_serial;
     }
+#endif
 
     int rc = 0;
-    if (cfg.machine == MOS_MACHINE_APPLE1) {
+    switch (cfg.machine) {
+#ifdef WITH_APPLE1
+    case MOS_MACHINE_APPLE1: {
         Apple1State *s = NULL;
         if (!cfg.machine_opts || no_settings(cfg.machine_opts))
             s = apple1_create(&cfg);
         if (!s) { vt100_destroy(vt100); return 1; }
         apple1_run(s, &cfg);
         apple1_destroy(s);
-    } else if (cfg.machine == MOS_MACHINE_KIM1) {
+        break;
+    }
+#endif
+#ifdef WITH_KIM1
+    case MOS_MACHINE_KIM1: {
         Kim1State *s = kim1_create(&cfg);
         if (!s) { vt100_destroy(vt100); return 1; }
         kim1_run(s, &cfg);
         kim1_destroy(s);
-    } else if (cfg.machine == MOS_MACHINE_MAGICFLY) {
+        break;
+    }
+#endif
+#ifdef WITH_MFLY
+    case MOS_MACHINE_MAGICFLY: {
         MagicflyState *s = magicfly_create(&cfg);
         if (!s) { vt100_destroy(vt100); return 1; }
         magicfly_run(s, &cfg);
         magicfly_destroy(s);
-    } else if (cfg.machine == MOS_MACHINE_5CLOWN) {
+        break;
+    }
+#endif
+#ifdef WITH_5CLOWN
+    case MOS_MACHINE_5CLOWN: {
         FiveClownState *s = fiveclown_create(&cfg);
         if (!s) { vt100_destroy(vt100); return 1; }
         fiveclown_run(s, &cfg);
         fiveclown_destroy(s);
-    } else if (cfg.machine == MOS_MACHINE_ATARI2600) {
+        break;
+    }
+#endif
+#ifdef WITH_A2600
+    case MOS_MACHINE_ATARI2600: {
         Atari2600State *s = atari2600_create(&cfg);
         if (!s) { vt100_destroy(vt100); return 1; }
         atari2600_run(s, &cfg);
         atari2600_destroy(s);
-    } else if (cfg.machine == MOS_MACHINE_NES) {
+        break;
+    }
+#endif
+#ifdef MOS_NES
+    case MOS_MACHINE_NES: {
         NesState *s = nes_create(&cfg);
         if (!s) { vt100_destroy(vt100); return 1; }
         nes_run(s, &cfg);
         nes_destroy(s);
-    } else if (cfg.machine == MOS_MACHINE_ATARI400) {
+        break;
+    }
+#endif
+#ifdef WITH_A400
+    case MOS_MACHINE_ATARI400: {
         Atari400State *s = atari400_create(&cfg);
         if (!s) { vt100_destroy(vt100); return 1; }
         atari400_run(s, &cfg);
         atari400_destroy(s);
-    } else if (cfg.machine == MOS_MACHINE_GENERIC) {
+        break;
+    }
+#endif
+#ifdef WITH_NONE
+    case MOS_MACHINE_GENERIC: {
         MosGenericState *s = mos_generic_create(&cfg);
         if (!s) { vt100_destroy(vt100); return 1; }
         mos_generic_run(s, &cfg);
         mos_generic_destroy(s);
-    } else {
+        break;
+    }
+#endif
+    default:
         gemu_err("gemu: machine '%s' not yet implemented\n", cfg.machine_name);
         rc = 1;
     }

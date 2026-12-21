@@ -30,6 +30,20 @@ bool gemu_mem_load_file(GemuMemory *m, uint32_t addr, const char *path, uint32_t
 }
 
 /* ── Memory past 64 KB (GEMU16) ──────────────────────────────────────────── */
+#ifdef GEMU_REALMODE
+/* (real mode: fixed blocks, placed low, not halloc's locked moveable ones
+ * among the code: see rm_alloc.c) */
+void __huge *gemu_rm_huge_alloc(unsigned long size);
+void gemu_rm_huge_free(void __huge *p);
+
+uint8_t __huge *gemu_huge_alloc(uint32_t size) {
+    return (uint8_t __huge *)gemu_rm_huge_alloc(size);
+}
+
+void gemu_huge_free(uint8_t __huge *p) {
+    gemu_rm_huge_free(p);
+}
+#else
 uint8_t __huge *gemu_huge_alloc(uint32_t size) {
     uint8_t __huge *p = halloc((long)(size ? size : 1u), 1);
     if (!p) { _heapshrink(); p = halloc((long)(size ? size : 1u), 1); }
@@ -40,13 +54,14 @@ uint8_t __huge *gemu_huge_alloc(uint32_t size) {
 void gemu_huge_free(uint8_t __huge *p) {
     if (p) hfree(p);
 }
+#endif
 
 uint8_t __huge *gemu_huge_read(FILE *f, uint32_t size) {
     uint8_t __huge *p = gemu_huge_alloc(size);
     /* 32 KB at a time from the block's start: no piece crosses a segment */
     for (uint32_t at = 0; p && at < size; at += 0x8000uL) {
         size_t k = size - at < 0x8000uL ? (size_t)(size - at) : 0x8000u;
-        if (fread((uint8_t *)(p + at), 1, k, f) != k) { hfree(p); p = NULL; }
+        if (fread((uint8_t *)(p + at), 1, k, f) != k) { gemu_huge_free(p); p = NULL; }
     }
     return p;
 }

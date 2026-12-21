@@ -14,6 +14,9 @@
  * can't start one - it can't wait for it; Windows 3.1 itself can, WinExec,
  * and GEMU.EXE needn't wait: the core is on its own from there.  In DOS
  * the core takes GEMU.EXE's place, its memory too.)
+ *
+ * In the real-mode builds the machines are in programs, GPROGRAM.EXE (GNES,
+ * GVIP ...: src/programs.h), and those are what GEMU.EXE starts instead.
  */
 #include "gemu/gemu.h"
 #include "gemu/args.h"
@@ -41,21 +44,39 @@ int       gemu_win16_show;
 
 typedef struct { const char *name, *family, *desc; } LauncherMachine;
 
-#define GEMU_MACHINE(family, name, desc) { name, #family, desc },
+/* (family: the core's GCFAMILY; real mode's, the program's GPROGRAM) */
+#ifdef GEMU_REALMODE
+#define GEMU_MACHINE(family, program, name, desc) { name, #program, desc },
+#define CORE_PREFIX "G"
+#else
+#define GEMU_MACHINE(family, program, name, desc) { name, #family, desc },
+#define CORE_PREFIX "GC"
+#endif
 static const LauncherMachine machines[] = {
 #include "machines.inc"
     { NULL, NULL, NULL }
 };
+#undef GEMU_MACHINE
+
+/* in no real-mode program (machines.inc's NONE) */
+static bool no_program(const LauncherMachine *m) {
+#ifdef GEMU_REALMODE
+    return strcmp(m->family, "NONE") == 0;
+#else
+    (void)m;
+    return false;
+#endif
+}
 
 /* ── Installed cores ─────────────────────────────────────────────────────── */
 
-#define MAX_FAMILIES 8
+#define MAX_FAMILIES 16
 static struct { const char *family; char *path; } cores[MAX_FAMILIES];
 static int n_cores;
 
-/* "GCMOS.EXE" */
+/* "GCMOS.EXE" (real mode: "GNES.EXE") */
 static const char *core_name(const char *family, char *buf, size_t len) {
-    snprintf(buf, len, "GC%s.EXE", family);
+    snprintf(buf, len, CORE_PREFIX "%s.EXE", family);
     return buf;
 }
 
@@ -127,6 +148,7 @@ static const LauncherMachine *machine_find(const char *name) {
 static int families(const char **out, int max) {
     int n = 0;
     for (const LauncherMachine *m = machines; m->name; m++) {
+        if (no_program(m)) continue;
         bool seen = false;
         for (int i = 0; i < n && !seen; i++) seen = strcmp(out[i], m->family) == 0;
         if (!seen && n < max) out[n++] = m->family;
@@ -135,7 +157,11 @@ static int families(const char **out, int max) {
 }
 
 static void no_cores(void) {
+#ifdef GEMU_REALMODE
+    gemu_err("gemu: no programs installed (GPROGRAM.EXE beside GEMU.EXE or on PATH)\n");
+#else
     gemu_err("gemu: no cores installed (GCFAMILY.EXE beside GEMU.EXE or on PATH)\n");
+#endif
 }
 
 /* ── Listings ────────────────────────────────────────────────────────────── */
@@ -147,7 +173,7 @@ static int list_machines(void) {
     if (!rows) return 1;
     int k = 0;
     for (const LauncherMachine *m = machines; m->name; m++)
-        if (core_of(m->family)) {
+        if (!no_program(m) && core_of(m->family)) {
             rows[k].name = m->name;
             rows[k].desc = m->desc;
             k++;
@@ -224,7 +250,12 @@ static int run_core(const char *core, const char *args) {
 #endif
     if (r < 32) {
         gemu_err("gemu: can't run %s (%s)\n", core,
+#ifdef GEMU_REALMODE
+                 /* (some programs fit in real mode only with large-frame EMS) */
+                 r == 0 || r == 8 ? "out of memory: it may need expanded memory (EMS)" :
+#else
                  r == 0 || r == 8 ? "out of memory" :
+#endif
                  r == 2 || r == 3 ? "file not found" : "error starting it");
         return 1;
     }
@@ -292,6 +323,10 @@ static int start_machine(const char *spec, const char *args) {
     const LauncherMachine *m = machine_find(base);
     if (!m) {
         gemu_err("gemu: unknown machine '%s' (use -M ? to list)\n", base);
+        return 1;
+    }
+    if (no_program(m)) {
+        gemu_err("gemu: machine '%s' is not available in Real Mode\n", base);
         return 1;
     }
     const char *core = core_of(m->family);

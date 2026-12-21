@@ -115,6 +115,23 @@ static uint32_t pit_ms(void) {
     return ms;
 }
 
+#ifdef GEMU_REALMODE
+/* (real mode: the DLLs' names have their headers' calling convention, not
+ * codeseg.h's loadds, whose frame keeps the caller's DS at [bp-2]; Windows
+ * needs it there when a call into the DLL - its code loading - discards
+ * the code it returns to) */
+#pragma aux (__pascal) timeGetTime loadds
+#pragma aux (__pascal) timeBeginPeriod loadds
+#pragma aux (__pascal) timeEndPeriod loadds
+#pragma aux (__pascal) waveOutOpen loadds
+#pragma aux (__pascal) waveOutClose loadds
+#pragma aux (__pascal) waveOutPrepareHeader loadds
+#pragma aux (__pascal) waveOutUnprepareHeader loadds
+#pragma aux (__pascal) waveOutWrite loadds
+#pragma aux (__pascal) waveOutReset loadds
+#pragma aux (__pascal) GetOpenFileName loadds
+#endif
+
 /* ── MMSYSTEM ────────────────────────────────────────────────────────────── */
 
 DWORD WINAPI timeGetTime(void) {

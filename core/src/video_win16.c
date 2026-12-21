@@ -381,6 +381,7 @@ static void free_fb(GemuVideoWin16 *v) {
     v->fb_w = v->fb_h = 0;
 }
 
+#ifndef GEMU_REALMODE
 /* The frame's storage for w x h: bands of rows of at most 60,000 bytes. */
 static bool alloc_fb(GemuVideoWin16 *v, int w, int h) {
     free_fb(v);
@@ -400,6 +401,7 @@ static bool alloc_fb(GemuVideoWin16 *v, int w, int h) {
     v->fb_h = h;
     return true;
 }
+#endif
 
 void gemu_video_win16_take_indexed(GemuVideoWin16 *v, const uint8_t *px,
                                    const uint8_t *const *rows, const uint32_t *pal,
@@ -407,6 +409,24 @@ void gemu_video_win16_take_indexed(GemuVideoWin16 *v, const uint8_t *px,
     if (!v || (!px && !rows) || !pal || w <= 0 || h <= 0 || h > 4096) return;
     if (!rows && (long)w * h > 65000L) return;
     mask &= 0xFFu;
+#ifdef GEMU_REALMODE
+    /* (GEMU16 real mode: no copy of the frame - 61 KB of the NES's - the
+     * window draws from the caller's rows, which live as long as its
+     * machine, and all of them each time: no old frame to compare with) */
+    if (w != v->fb_w || h != v->fb_h) {
+        free_fb(v);
+        if (!(v->fb = malloc((size_t)h * sizeof(*v->fb)))) return;
+        v->fb_w = w;
+        v->fb_h = h;
+        v->sc_valid = false;
+        InvalidateRect(v->hwnd, NULL, FALSE);
+    }
+    for (int y = 0; y < h; y++)
+        v->fb[y] = (uint8_t *)(rows ? rows[y] : px + (size_t)y * w);
+    set_palette(v, pal, mask);
+    v->pend_x0 = 0; v->pend_y0 = 0;
+    v->pend_x1 = w - 1; v->pend_y1 = h - 1;
+#else
     bool resized = (w != v->fb_w || h != v->fb_h);
     if (resized) {
         if (!alloc_fb(v, w, h)) return;
@@ -436,6 +456,7 @@ void gemu_video_win16_take_indexed(GemuVideoWin16 *v, const uint8_t *px,
         if (y > v->pend_y1) v->pend_y1 = y;
         memcpy(old + l, in + l, (size_t)(r - l + 1));
     }
+#endif
 }
 
 bool gemu_video_win16_pending(const GemuVideoWin16 *v) { return v && v->pend_x1 >= 0; }

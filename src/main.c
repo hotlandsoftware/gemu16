@@ -3,6 +3,10 @@
  * family's machines (built once per family, HAVE_FAMILY its one define).
  * GEMU.EXE, the launcher (launcher.c), starts it for -M NAME; it runs on
  * its own as well, with the same command line.
+ *
+ * In the real-mode builds, a program instead: GPROGRAM.EXE (GNES, GVIP ...),
+ * one machine or a few of a family's, which runs its default machine
+ * without -M (src/programs.h).
  */
 #include "gemu/gemu.h"
 #include "gemu/args.h"
@@ -18,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "programs.h"
 
 #ifndef GEMU_DOS
 HINSTANCE gemu_win16_instance, gemu_win16_previous;
@@ -36,6 +41,10 @@ int mos_setup(int argc, char *argv[]);
 #else
 #error "a core: HAVE_CHIP8, HAVE_RCA or HAVE_MOS"
 #endif
+#ifdef GEMU_PROGRAM
+#undef CORE_NAME
+#define CORE_NAME GEMU_PROGRAM
+#endif
 
 typedef int (*SetupFn)(int argc, char *argv[]);
 
@@ -45,7 +54,7 @@ typedef struct {
     const char *desc;
 } MachineEntry;
 
-/* This core's family's machines */
+/* This core's family's machines (a program's: of those, its own) */
 #ifdef HAVE_CHIP8
 #define M_CHIP8(name, desc) { name, chip8_setup, desc },
 #else
@@ -61,11 +70,22 @@ typedef struct {
 #else
 #define M_MOS(name, desc)
 #endif
-#define GEMU_MACHINE(family, name, desc) M_##family(name, desc)
+#define GEMU_MACHINE(family, program, name, desc) GEMU_IN_##program(M_##family(name, desc))
 
 static const MachineEntry MACHINES[] = {
 #include "machines.inc"
 };
+#undef GEMU_MACHINE
+
+#ifdef GEMU_ONLY
+/* Every machine's program, to say which one has a machine this hasn't */
+typedef struct { const char *name, *program; } MachineProgram;
+#define GEMU_MACHINE(family, program, name, desc) { name, #program },
+static const MachineProgram PROGRAMS[] = {
+#include "machines.inc"
+};
+#undef GEMU_MACHINE
+#endif
 
 #define N_MACHINES ((int)(sizeof MACHINES / sizeof *MACHINES))
 
@@ -146,6 +166,21 @@ static int gemu_main(int argc, char *argv[]) {
                 return MACHINES[0].fn(3, list);
             }
 
+#ifdef GEMU_PROGRAM_DEFAULT
+    /* A program's machine without -M, its default (with nothing at all
+     * given, the usage still) */
+    static char *with_m[GEMU_MAX_ARGS + 2];
+    if (!machine_name && argc > 1 && argc < GEMU_MAX_ARGS) {
+        with_m[0] = argv[0];
+        with_m[1] = "-M";
+        with_m[2] = GEMU_PROGRAM_DEFAULT;
+        memcpy(&with_m[3], &argv[1], (size_t)argc * sizeof(*argv));   /* and the NULL */
+        argv = with_m;
+        argc += 2;
+        machine_name = GEMU_PROGRAM_DEFAULT;
+    }
+#endif
+
     if (!machine_name) {
         gemu_print_usage(argv[0]);
         return 1;
@@ -165,6 +200,17 @@ static int gemu_main(int argc, char *argv[]) {
             gemu_monitor_set_machine(base_machine);
             return MACHINES[i].fn(argc, argv);
         }
+#ifdef GEMU_ONLY
+    for (int i = 0; i < (int)(sizeof PROGRAMS / sizeof *PROGRAMS); i++)
+        if (strcmp(base_machine, PROGRAMS[i].name) == 0) {
+            if (strcmp(PROGRAMS[i].program, "NONE") == 0)
+                gemu_err("gemu: machine '%s' is not available in Real Mode\n", base_machine);
+            else
+                gemu_err("gemu: machine '%s' is in G%s.EXE, not %s\n",
+                         base_machine, PROGRAMS[i].program, CORE_NAME);
+            return 1;
+        }
+#endif
     gemu_err("gemu: unknown machine '%s' (use -M ? to list)\n", base_machine);
     return 1;
 }

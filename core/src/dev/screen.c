@@ -14,6 +14,7 @@ struct GemuScreen {
     GemuBitmap   bmp;
     uint8_t    **bands;             /* a bitmap over 65,500 pixels: its bands of rows */
     int          n_bands;
+    bool         shared;            /* bmp.pix is the caller's (set_size_shared) */
     int          aspect_w, aspect_h;
     /* raw timing */
     uint32_t     pixel_hz;
@@ -86,7 +87,9 @@ static void free_bitmap(GemuScreen *s) {
     for (int i = 0; i < s->n_bands; i++)
         free(s->bands[i]);
     free(s->bands);
-    free(s->bmp.pix);
+    if (!s->shared)
+        free(s->bmp.pix);
+    s->shared = false;
     free(s->bmp.rows);
     s->bands = NULL;
     s->n_bands = 0;
@@ -126,6 +129,23 @@ bool gemu_screen_set_size(GemuScreen *s, int w, int h) {
                 s->bmp.rows[i * band_rows + r] = s->bands[i] + (size_t)r * w;
         }
     }
+    s->bmp.width = s->bmp.stride = w;
+    s->bmp.height = h;
+    s->next_row = 0;
+    return true;
+}
+
+bool gemu_screen_set_size_shared(GemuScreen *s, int w, int h, uint8_t *pix) {
+    if (w <= 0 || h <= 0 || h > 4096 || !pix || (uint32_t)w * (uint32_t)h > 65500UL)
+        return false;
+    free_bitmap(s);
+    s->bmp.width = s->bmp.stride = s->bmp.height = 0;
+    if (!(s->bmp.rows = malloc((size_t)h * sizeof(*s->bmp.rows))))
+        return false;
+    s->bmp.pix = pix;
+    s->shared = true;
+    for (int y = 0; y < h; y++)
+        s->bmp.rows[y] = pix + (size_t)y * w;
     s->bmp.width = s->bmp.stride = w;
     s->bmp.height = h;
     s->next_row = 0;
