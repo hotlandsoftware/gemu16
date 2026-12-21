@@ -92,6 +92,13 @@ static uint32_t pit_ms(void) {
     static unsigned last;
     static uint32_t ms, frac, start_tick, counted, per_ms = 1193;
     DWORD t = GetTickCount();
+#ifdef GEMU_WIN2
+    /* (Windows 1.0x's GetTickCount counts the timer's ticks, 18.2 a
+     * second, not milliseconds: 65536 / 1193182 s each) */
+    static int ticks_only = -1;
+    if (ticks_only < 0) ticks_only = LOBYTE(LOWORD(GetVersion())) < 2;
+    if (ticks_only) t = (DWORD)((uint64_t)t * 65536000UL / 1193182UL);
+#endif
     unsigned c = pit_count();
     if (!started) {
         started = true;
