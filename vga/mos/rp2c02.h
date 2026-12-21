@@ -7,6 +7,17 @@
 #define RP2C02_LINES_TOTAL    262
 #define RP2C02_DOTS_PER_LINE  341
 
+/* The lines the frame (pixels) holds, and line sl's row in it.  (GEMU16
+ * real mode: a band of lines, not the 61 KB frame - each band goes out as
+ * it's finished, through band_done) */
+#ifdef GEMU_REALMODE
+#define RP2C02_BAND           16
+#define RP2C02_ROW(ppu, sl)   ((ppu)->pixels + ((unsigned)(sl) & (RP2C02_BAND - 1u)) * RP2C02_WIDTH)
+#else
+#define RP2C02_BAND           RP2C02_HEIGHT
+#define RP2C02_ROW(ppu, sl)   ((ppu)->pixels + (size_t)(sl) * RP2C02_WIDTH)
+#endif
+
 /* PPUCTRL (0x2000) bits */
 #define PPUCTRL_NT_SELECT  0x03u
 #define PPUCTRL_VRAM_INC   0x04u
@@ -91,10 +102,17 @@ typedef struct Rp2c02 {
     uint8_t  spr_attr[8];
     uint8_t  spr_x[8];
 
-    /* The frame: palette indices, RP2C02_WIDTH bytes a line (GEMU16: a
-     * block of its own, rp2c02_alloc(); GEMU's pixels_argb isn't kept: it is
+    /* The frame: palette indices, RP2C02_WIDTH bytes a line, RP2C02_BAND
+     * lines - line sl at RP2C02_ROW() (GEMU16: a block of its own,
+     * rp2c02_alloc(); GEMU's pixels_argb isn't kept: it is
      * rp2c02_rgb(ppu)[pixel & 0x3F] wherever it's wanted) */
     uint8_t *pixels;
+#ifdef GEMU_REALMODE
+    /* Lines first .. first+n-1 are finished (n: up to RP2C02_BAND, the last
+     * band of the frame shorter), before the next one is begun */
+    void   (*band_done)(void *ud, int first, int n);
+    void    *band_ud;
+#endif
 
     /* Optional alternate palette (e.g. a 2C04's).
      * If non-NULL, points to 64 ARGB values used instead of rp2c02_palette_rgb. */

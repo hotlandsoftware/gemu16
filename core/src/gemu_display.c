@@ -144,6 +144,17 @@ void gemu_display_render_indexed_rows(GemuDisplay *d, const uint8_t *const *rows
     if (draw_this_frame(d)) d->do_draw(d);
 }
 
+#ifdef GEMU_REALMODE
+void gemu_display_render_band(GemuDisplay *d, const uint8_t *const *rows, const uint32_t *pal,
+                              unsigned mask, int w, int h, int y0, int n) {
+    if (!d || !rows || !pal || !d->do_take_band) return;
+    if (y0 == 0) d->band_draw = draw_this_frame(d);
+    if (!d->band_draw) return;
+    d->do_take_band(d, rows, pal, mask, w, h, y0, n);
+    d->do_draw(d);
+}
+#endif
+
 /* ── Polling ─────────────────────────────────────────────────────────────── */
 
 uint32_t gemu_display_poll(GemuDisplay *d) {

@@ -76,6 +76,16 @@ void         gemu_display_render_indexed(GemuDisplay *d, const uint8_t *px, cons
 /* The same, for a picture of more than 64 KB: row y is rows[y]. */
 void         gemu_display_render_indexed_rows(GemuDisplay *d, const uint8_t *const *rows,
                                               const uint32_t *pal, unsigned mask, int w, int h);
+#ifdef GEMU_REALMODE
+/* (GEMU16 real mode) Rows y0 .. y0+n-1 of the frame are finished: drawn
+ * now, as a frame would be, while the machine goes on to the next ones -
+ * a machine that keeps only a band of lines (rows[y] may be the same
+ * memory as another line's, holding line y only until then).  The band at
+ * y0 0 decides whether this frame is drawn. */
+void         gemu_display_render_band(GemuDisplay *d, const uint8_t *const *rows,
+                                      const uint32_t *pal, unsigned mask, int w, int h,
+                                      int y0, int n);
+#endif
 
 /* Handle the window's messages.  Call once per emulated frame; returns the
  * currently held action bits. */

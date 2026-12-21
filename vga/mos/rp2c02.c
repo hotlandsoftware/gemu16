@@ -48,7 +48,7 @@ uint16_t rp2c02_ciram_index(const Rp2c02 *ppu, uint16_t addr) { return nt_mirror
 /* GEMU16: the frame's own block (61440 bytes: within one segment) */
 bool rp2c02_alloc(Rp2c02 *ppu) {
     if (!ppu->pixels)
-        ppu->pixels = calloc(1, (size_t)RP2C02_WIDTH * RP2C02_HEIGHT);
+        ppu->pixels = calloc(1, (size_t)RP2C02_WIDTH * RP2C02_BAND);
     return ppu->pixels != NULL;
 }
 
@@ -706,9 +706,8 @@ void rp2c02_tick(Rp2c02 *ppu) {
     }
 
     if (visible && dot >= 1 && dot <= 256) {
-        size_t idx = (size_t)sl * RP2C02_WIDTH + (size_t)(dot - 1);
         uint8_t color = output_pixel(ppu, dot - 1);
-        ppu->pixels[idx] = color;
+        RP2C02_ROW(ppu, sl)[dot - 1] = color;
     }
 
     if (rendering && visible && dot >= 1 && dot <= 256) {
@@ -731,6 +730,13 @@ void rp2c02_tick(Rp2c02 *ppu) {
         (!ppu->no_odd_skip && ppu->dot == 340 && prerender && ppu->odd_frame && rendering)) {
         ppu->dot = 0;
         ppu->scanline++;
+#ifdef GEMU_REALMODE
+        if (visible && ppu->band_done &&
+            ((ppu->scanline & (RP2C02_BAND - 1)) == 0 || ppu->scanline == RP2C02_HEIGHT)) {
+            int n = ((ppu->scanline - 1) & (RP2C02_BAND - 1)) + 1;
+            ppu->band_done(ppu->band_ud, ppu->scanline - n, n);
+        }
+#endif
         if (ppu->scanline == ppu->lines_total) {
             ppu->scanline = 0;
             ppu->odd_frame = !ppu->odd_frame;
@@ -841,7 +847,7 @@ static void visible_span(Rp2c02 *ppu, uint32_t m) {
     const bool show_spr = mask & PPUMASK_SHOW_SPR, spr_left = mask & PPUMASK_SPR_LEFT;
     const unsigned fx = 15u - ppu->x;
     const uint16_t pt_base = (ppu->ppuctrl & PPUCTRL_BG_PT) ? 0x1000u : 0x0000u;
-    uint8_t *out = ppu->pixels + (size_t)ppu->scanline * RP2C02_WIDTH;
+    uint8_t *out = RP2C02_ROW(ppu, ppu->scanline);
     uint16_t lo = ppu->bg_shift_lo, hi = ppu->bg_shift_hi;
     uint16_t alo = ppu->bg_attr_lo, ahi = ppu->bg_attr_hi;
     const int n_spr = ppu->n_spr;
@@ -1057,8 +1063,7 @@ static void visible_span(Rp2c02 *ppu, uint32_t m) {
 /* Visible line, rendering off: the backdrop colour. */
 static void blank_span(Rp2c02 *ppu, uint32_t m) {
     uint8_t color = palette_rd(ppu, 0);
-    size_t at = (size_t)ppu->scanline * RP2C02_WIDTH + (size_t)(ppu->dot - 1);
-    memset(ppu->pixels + at, color, (size_t)m);
+    memset(RP2C02_ROW(ppu, ppu->scanline) + (ppu->dot - 1), color, (size_t)m);
     ppu->dot += (int)m;
 }
 
@@ -1158,9 +1163,17 @@ void rp2c02_reset(Rp2c02 *ppu) {
 
 void rp2c02_init(Rp2c02 *ppu, Rp2c02Model model) {
     uint8_t *pixels = ppu->pixels;          /* GEMU16: kept, and cleared */
+#ifdef GEMU_REALMODE
+    void (*band_done)(void *, int, int) = ppu->band_done;   /* and the band's taker */
+    void *band_ud = ppu->band_ud;
+#endif
     memset(ppu, 0, sizeof(*ppu));
     ppu->pixels = pixels;
-    if (pixels) memset(pixels, 0, (size_t)RP2C02_WIDTH * RP2C02_HEIGHT);
+#ifdef GEMU_REALMODE
+    ppu->band_done = band_done;
+    ppu->band_ud = band_ud;
+#endif
+    if (pixels) memset(pixels, 0, (size_t)RP2C02_WIDTH * RP2C02_BAND);
     ppu->mirror      = RP2C02_MIRROR_VERTICAL;
     bool tall        = model == RP2C02_MODEL_2C07 || model == RP2C02_MODEL_UA6538;
     ppu->lines_total = tall ? 312 : 262;

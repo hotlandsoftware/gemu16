@@ -445,8 +445,9 @@ wr = $(patsubst build/%,build/wr/%,$(1))
 $(call wr,$(MON_OBJS) $(RCA_MACHINE_OBJS) $(MOS_MACHINE_OBJS)): WR_FLAGS += -zc -zt=32
 $(call wr,$(CORE_ZC_OBJS)): WR_FLAGS += -zc
 $(call wr,$(NES_SRCS:%.c=build/%.obj)): WR_FLAGS += -op
-$(call wr,build/vga/mos/rp2c02.obj build/audio/apu2a03.obj build/hardware/machine/mos/machine_nes.obj \
-          build/cpu/mos/mos6502.obj): WR_FLAGS += -oe=40
+$(call wr,build/vga/mos/rp2c02.obj build/audio/apu2a03.obj build/hardware/machine/mos/machine_nes.obj): WR_FLAGS += -oe=40
+# (not the 6502's, as in the other builds: in real mode its 11 KB more of
+# code to keep in memory cost more than the inlining gained)
 # the programs (above), not the cores: see link_wr
 WR_CORES := $(REAL_PROGRAMS:%=bin/wr/%.EXE)
 realmode: bin/wr/GEMU.EXE $(WR_CORES)
@@ -509,8 +510,7 @@ w2 = $(patsubst build/%,build/w2/%,$(1))
 $(call w2,$(MON_OBJS) $(RCA_MACHINE_OBJS) $(MOS_MACHINE_OBJS)): W2_FLAGS += -zc -zt=32
 $(call w2,$(CORE_ZC_OBJS)): W2_FLAGS += -zc
 $(call w2,$(NES_SRCS:%.c=build/%.obj)): W2_FLAGS += -op
-$(call w2,build/vga/mos/rp2c02.obj build/audio/apu2a03.obj build/hardware/machine/mos/machine_nes.obj \
-          build/cpu/mos/mos6502.obj): W2_FLAGS += -oe=40
+$(call w2,build/vga/mos/rp2c02.obj build/audio/apu2a03.obj build/hardware/machine/mos/machine_nes.obj): W2_FLAGS += -oe=40
 W2_CORES := $(REAL_PROGRAMS:%=bin/w2/%.EXE)
 W2_SHARED_SRCS := $(WR_SHARED_SRCS) core/src/ini_dos.c
 win2: bin/w2/GEMU.EXE $(W2_CORES)

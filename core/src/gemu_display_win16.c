@@ -234,6 +234,14 @@ static void w16_do_take_indexed(GemuDisplay *d, const uint8_t *px, const uint8_t
     gemu_video_win16_take_indexed(b->video, px, rows, pal, mask, w, h);
 }
 
+#ifdef GEMU_REALMODE
+static void w16_do_take_band(GemuDisplay *d, const uint8_t *const *rows, const uint32_t *pal,
+                             unsigned mask, int w, int h, int y0, int n) {
+    W16Backend *b = d->backend;
+    gemu_video_win16_take_band(b->video, rows, pal, mask, w, h, y0, n);
+}
+#endif
+
 static void w16_do_draw(GemuDisplay *d) {
     W16Backend *b = d->backend;
     gemu_video_win16_draw(b->video);
@@ -275,6 +283,12 @@ static void w16_do_set_geometry(GemuDisplay *d, int w, int h, int aspect_w, int 
     b->fb_h = h > 0 ? h : 1;
     gemu_video_win16_set_geometry(b->video, w, h, aspect_w, aspect_h);
 }
+
+/* (GEMU16 real mode: the menus, dialogs and setting up - a code segment of its own, so
+ * that Windows needn't keep it in memory with the rest while a machine runs) */
+#ifdef GEMU_CODESEG
+#pragma code_seg("gemu_display_win16_COLD", "CODE")
+#endif
 
 static void w16_do_destroy(GemuDisplay *d) {
     W16Backend *b = d->backend;
@@ -424,6 +438,9 @@ GemuDisplay *gemu_display_win16_create(const GemuDisplayConfig *cfg) {
 
     d->do_take_indexed = w16_do_take_indexed;
     d->do_draw         = w16_do_draw;
+#ifdef GEMU_REALMODE
+    d->do_take_band    = w16_do_take_band;
+#endif
     d->do_poll         = w16_do_poll;
     d->do_set_title    = w16_do_set_title;
     d->do_set_geometry = w16_do_set_geometry;

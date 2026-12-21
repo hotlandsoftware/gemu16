@@ -152,6 +152,12 @@ static bool nes_cart_insert(NesState *s, const char *path) {
 
 
 static uint8_t nes_cpu_read_bus(uint16_t addr, void *ud);
+#ifdef GEMU_REALMODE
+static uint8_t nes_lite_read(NesState *s, uint16_t addr);
+static void    nes_lite_write(NesState *s, uint16_t addr, uint8_t val);
+static uint8_t nes_lite_ppu_read(NesState *s, uint16_t addr);
+static void    nes_lite_ppu_write(NesState *s, uint16_t addr, uint8_t val);
+#endif
 static void    nes_cpu_write_bus(uint16_t addr, uint8_t val, void *ud);
 static GemuSpace *nes_space_cpu(const NesState *s);
 static inline uint8_t *nes_page(NesState *s, uint16_t addr, bool write);
@@ -653,7 +659,11 @@ static uint8_t nes_cpu_read_bus(uint16_t addr, void *ud) {
     NesState *s = ud;
     gemu_monitor_check_read(s->monitor, addr);
     uint8_t *p = nes_page(s, addr, false);
+#ifdef GEMU_REALMODE
+    return p ? p[addr & 0xFFu] : nes_lite_read(s, addr);
+#else
     return p ? p[addr & 0xFFu] : gemu_space_read8(nes_space_cpu(s), addr);
+#endif
 }
 
 static void nes_cpu_write_bus(uint16_t addr, uint8_t val, void *ud) {
@@ -661,7 +671,11 @@ static void nes_cpu_write_bus(uint16_t addr, uint8_t val, void *ud) {
     gemu_monitor_check_write(s->monitor, addr);
     uint8_t *p = nes_page(s, addr, true);
     if (p) p[addr & 0xFFu] = val;
+#ifdef GEMU_REALMODE
+    else nes_lite_write(s, addr, val);
+#else
     else gemu_space_write8(nes_space_cpu(s), addr, val);
+#endif
 }
 
 /* $2000-$2007 */
@@ -698,8 +712,8 @@ static uint8_t nes_zapper_bits(const NesState *s) {
         s->zapper_x >= 0 && s->zapper_x < 256 &&
         s->zapper_y >= 0 && s->zapper_y < 240 &&
         abs(sl - s->zapper_y) <= 8) {
-        size_t at = (size_t)s->zapper_y * RP2C02_WIDTH + (size_t)s->zapper_x;
-        uint32_t argb = rp2c02_rgb(&s->ppu)[s->ppu.pixels[at] & 0x3Fu];   /* (GEMU16: no ARGB frame) */
+        /* (GEMU16: no ARGB frame; in real mode, the line if the band has it) */
+        uint32_t argb = rp2c02_rgb(&s->ppu)[RP2C02_ROW(&s->ppu, s->zapper_y)[s->zapper_x] & 0x3Fu];
         uint8_t r = (uint8_t)(argb >> 16);
         uint8_t g = (uint8_t)(argb >>  8);
         uint8_t b = (uint8_t)(argb);
@@ -837,6 +851,7 @@ static void bus_cart_w(void *ud, uint32_t off, uint8_t val) {
     nes_cart_write(&s->cart, (uint16_t)(0x4020u + off), val);
     nes_maps_sync(s);                   /* a bank switch moves the windows */
 }
+#ifndef GEMU_REALMODE
 static bool bus_cart_peek(void *ud, uint32_t off, uint8_t *v) {
     NesState *s = ud;
     uint16_t addr = (uint16_t)(0x4020u + off);
@@ -845,6 +860,7 @@ static bool bus_cart_peek(void *ud, uint32_t off, uint8_t *v) {
     *v = nes_cart_prg(&s->cart, addr);
     return true;
 }
+#endif
 
 /* $8000-$FFFF over the slot, while Game Genie codes are on (nes_gg_changed()) */
 static uint8_t bus_gg_r(void *ud, uint32_t off) {
@@ -899,11 +915,14 @@ static void bus_fds_mem_w(void *ud, uint32_t off, uint8_t val) {
     uint16_t addr = (uint16_t)(0x6000u + off);
     if (addr < 0xE000) s->fds.ram[addr - 0x6000u] = val;
 }
+#ifndef GEMU_REALMODE
 static bool bus_fds_mem_peek(void *ud, uint32_t off, uint8_t *v) {
     *v = bus_fds_mem_r(ud, off);
     return true;
 }
+#endif
 
+#ifndef GEMU_REALMODE
 static const GemuHandlers nes_bus_ppu = { .r8 = bus_ppu_r, .w8 = bus_ppu_w };
 static const GemuHandlers nes_bus_io = { .r8 = bus_io_r, .w8 = bus_io_w };
 static const GemuHandlers nes_bus_cart = { .r8 = bus_cart_r, .w8 = bus_cart_w,
@@ -912,6 +931,7 @@ static const GemuHandlers nes_bus_gg = { .r8 = bus_gg_r, .w8 = bus_gg_w };
 static const GemuHandlers nes_bus_fds_reg = { .r8 = bus_fds_reg_r, .w8 = bus_fds_reg_w };
 static const GemuHandlers nes_bus_fds_mem = { .r8 = bus_fds_mem_r, .w8 = bus_fds_mem_w,
                                               .peek8 = bus_fds_mem_peek };
+#endif
 
 /* ── The PPU's bus (stage N2) ────────────────────────────────────────────────
  * A 14-bit core space, "ppu": the pattern tables ($0000-$1FFF) through the
@@ -928,10 +948,12 @@ static uint8_t ppu_chr_r(void *ud, uint32_t off) {
 static void ppu_chr_w(void *ud, uint32_t off, uint8_t val) {
     nes_cart_chr_write((uint16_t)off, val, &((NesState *)ud)->cart);
 }
+#ifndef GEMU_REALMODE
 static bool ppu_chr_peek(void *ud, uint32_t off, uint8_t *v) {
     *v = ppu_chr_r(ud, off);
     return true;
 }
+#endif
 static uint8_t ppu_nt_r(void *ud, uint32_t off) {
     NesState *s = ud;
     uint16_t a = (uint16_t)(0x2000u + off);
@@ -944,26 +966,78 @@ static void ppu_nt_w(void *ud, uint32_t off, uint8_t val) {
     if (nes_cart_wants_nt(&s->cart)) nes_cart_nt_write(a, val, &s->cart);
     else s->ppu.vram[rp2c02_ciram_index(&s->ppu, a)] = val;
 }
+#ifndef GEMU_REALMODE
 static bool ppu_nt_peek(void *ud, uint32_t off, uint8_t *v) {
     NesState *s = ud;
     if (nes_cart_wants_nt(&s->cart)) return false;   /* MMC5's ExRAM modes have effects */
     *v = ppu_nt_r(ud, off);
     return true;
 }
+#endif
+#ifndef GEMU_REALMODE
 static const GemuHandlers nes_ppu_chr = { .r8 = ppu_chr_r, .w8 = ppu_chr_w,
                                           .peek8 = ppu_chr_peek };
 static const GemuHandlers nes_ppu_nt = { .r8 = ppu_nt_r, .w8 = ppu_nt_w, .peek8 = ppu_nt_peek };
+#endif
+
+#ifdef GEMU_REALMODE
+/* (GEMU16 real mode: no spaces - their pages and mappings cost some 56 KB
+ * of the 200 or so Windows has, and space.c's code another 15 - but the
+ * same map, decoded here: what the CPU and PPU don't find in nes_page()'s
+ * and nes_ppu_page()'s plain memory, in the priority order above) */
+static uint8_t nes_lite_read(NesState *s, uint16_t addr) {
+    if (addr < 0x2000) return s->ram[addr & 0x07FFu];
+    if (addr < 0x4000) return bus_ppu_r(s, addr & 7u);
+    if (addr < 0x4020) return bus_io_r(s, addr - 0x4000u);
+    if (addr >= 0x8000 && s->gg_count > 0) return bus_gg_r(s, addr - 0x8000u);
+    if (s->fds_enabled) {
+        if (addr < 0x4090) return bus_fds_reg_r(s, addr - 0x4020u);
+        if (addr >= 0x6000) return bus_fds_mem_r(s, addr - 0x6000u);
+    }
+    if (s->cfg->is_arcade && addr < 0x6000) return nes_vs_bus_handlers()->r8(s, addr - 0x4020u);
+    return bus_cart_r(s, addr - 0x4020u);
+}
+static void nes_lite_write(NesState *s, uint16_t addr, uint8_t val) {
+    if (addr < 0x2000) s->ram[addr & 0x07FFu] = val;
+    else if (addr < 0x4000) bus_ppu_w(s, addr & 7u, val);
+    else if (addr < 0x4020) bus_io_w(s, addr - 0x4000u, val);
+    else if (addr >= 0x8000 && s->gg_count > 0) bus_gg_w(s, addr - 0x8000u, val);
+    else if (s->fds_enabled && addr < 0x4090) bus_fds_reg_w(s, addr - 0x4020u, val);
+    else if (s->fds_enabled && addr >= 0x6000) bus_fds_mem_w(s, addr - 0x6000u, val);
+    else if (s->cfg->is_arcade && addr < 0x6000) nes_vs_bus_handlers()->w8(s, addr - 0x4020u, val);
+    else bus_cart_w(s, addr - 0x4020u, val);
+}
+static uint8_t nes_lite_ppu_read(NesState *s, uint16_t addr) {
+    addr &= 0x3FFFu;
+    if (addr < 0x2000) return ppu_chr_r(s, addr);
+    if (addr < 0x3F00) return ppu_nt_r(s, addr - 0x2000u);
+    return 0xFF;
+}
+static void nes_lite_ppu_write(NesState *s, uint16_t addr, uint8_t val) {
+    addr &= 0x3FFFu;
+    if (addr < 0x2000) ppu_chr_w(s, addr, val);
+    else if (addr < 0x3F00) ppu_nt_w(s, addr - 0x2000u, val);
+}
+#endif
 
 /* The PPU's hooks: its bus is the space. */
 static inline uint8_t *nes_ppu_page(NesState *s, uint16_t addr, bool write);
 static uint8_t nes_ppu_space_r(uint16_t addr, void *ud) {
     uint8_t *p = nes_ppu_page(ud, addr, false);
+#ifdef GEMU_REALMODE
+    return p ? p[addr & 0xFFu] : nes_lite_ppu_read(ud, addr);
+#else
     return p ? p[addr & 0xFFu] : gemu_space_read8(nes_space_ppu(ud), addr);
+#endif
 }
 static void nes_ppu_space_w(uint16_t addr, uint8_t val, void *ud) {
     uint8_t *p = nes_ppu_page(ud, addr, true);
     if (p) p[addr & 0xFFu] = val;
+#ifdef GEMU_REALMODE
+    else nes_lite_ppu_write(ud, addr, val);
+#else
     else gemu_space_write8(nes_space_ppu(ud), addr, val);
+#endif
 }
 
 /* ── Cartridge media device ──────────────────────────────────────────────── */
@@ -990,6 +1064,14 @@ static void nes_install_mapper_hooks(NesState *s) {
     }
 }
 
+
+/* (GEMU16 real mode: what runs only now and then - setting the console up
+ * and down, resets, snapshots, the monitor - is a code segment of its own,
+ * machine_nes_COLD, so that while the console runs Windows needn't keep it
+ * in memory with the rest) */
+#ifdef GEMU_CODESEG
+#pragma code_seg("machine_nes_COLD", "CODE")   /* (GEMU16 real mode: see below) */
+#endif
 
 /* ── Machine lifecycle ───────────────────────────────────────────────────── */
 
@@ -1354,6 +1436,10 @@ static void nes_monitor_setup(NesState *s) {
         nes_vs_monitor_setup(s);
 }
 
+#ifdef GEMU_CODESEG
+#pragma code_seg(GEMU_CODESEG, "CODE")
+#endif
+
 /* ── The console on the core (stage N) ──────────────────────────────────────
  *
  *   board    the console's glue: work RAM, the 2A03's DMA unit and its
@@ -1395,6 +1481,9 @@ typedef struct NesCore {
     /* N4: the PPU's picture */
     GemuScreen  *screen;
     uint64_t     frame_seen;             /* ppu.frame when the screen last began one */
+#ifdef GEMU_REALMODE
+    uint32_t     gen;                    /* (no spaces: both buses' generation, nes_maps_sync()) */
+#endif
     /* nes_page(): host memory per 256-byte page, [0] reads, [1] writes;
      * NES_PAGE_SLOW = a space access.  Good while the space's generation
      * is page_gen. */
@@ -1414,7 +1503,30 @@ typedef struct NesCore {
 } NesCore;
 
 static GemuMachine *nes_machine(const NesState *s) { return s->core->machine; }
+#ifdef GEMU_REALMODE
+/* (GEMU16 real mode) The plain memory at the 256-byte page at addr, as the
+ * spaces' RAM mappings would give it: work RAM, the board's PRG windows
+ * (read-only, under no Game Genie code); the PPU's CHR windows (writes:
+ * CHR RAM) and CIRAM.  NULL: the decoder (nes_lite_read()...). */
+static uint8_t *nes_lite_page(NesState *s, uint16_t addr, bool write) {
+    NesCore *c = s->core;
+    if (addr < 0x2000) return s->ram + (addr & 0x0700u);
+    if (addr < 0x8000 || write || s->gg_count > 0) return NULL;
+    GemuHuge p = c->prg_ptr[(addr >> 13) & 3u];
+    return p ? (uint8_t *)(p + (addr & 0x1F00u)) : NULL;
+}
+static uint8_t *nes_lite_ppu_page(NesState *s, uint16_t addr, bool write) {
+    NesCore *c = s->core;
+    GemuHuge p;
+    if (addr < 0x2000) p = write ? c->chr_wptr[addr >> 10] : c->chr_ptr[addr >> 10];
+    else if (addr < 0x3F00) p = c->nt_ptr[(addr >> 10) & 7u];
+    else return NULL;
+    return p ? (uint8_t *)(p + (addr & 0x0300u)) : NULL;
+}
+#endif
+#ifndef GEMU_REALMODE
 static GemuSpace *nes_space_cpu(const NesState *s) { return s->core->bus; }
+#endif
 
 static uint8_t nes_page_slow;
 #define NES_PAGE_SLOW (&nes_page_slow)
@@ -1429,9 +1541,14 @@ static inline uint8_t *nes_page(NesState *s, uint16_t addr, bool write) {
     }
     uint8_t **slot = &c->page[write][addr >> 8];
     if (!*slot) {
+#ifdef GEMU_REALMODE
+        uint8_t *p = nes_lite_page(s, addr, write);
+        *slot = p ? p : NES_PAGE_SLOW;
+#else
         uint32_t avail;
         uint8_t *p = gemu_space_ptr(c->bus, addr & 0xFF00u, write, &avail);
         *slot = p && avail >= 256 ? p : NES_PAGE_SLOW;
+#endif
         if (!write && *slot != NES_PAGE_SLOW) c->fast_rd[addr >> 8] = p;
     }
     return *slot == NES_PAGE_SLOW ? NULL : *slot;
@@ -1492,15 +1609,33 @@ static inline uint8_t *nes_ppu_page(NesState *s, uint16_t addr, bool write) {
     addr &= 0x3FFFu;
     uint8_t **slot = &c->ppage[write][addr >> 8];
     if (!*slot) {
+#ifdef GEMU_REALMODE
+        uint8_t *p = nes_lite_ppu_page(s, addr, write);
+        *slot = p ? p : NES_PAGE_SLOW;
+#else
         uint32_t avail;
         uint8_t *p = gemu_space_ptr(c->ppu_bus, addr & 0x3F00u, write, &avail);
         *slot = p && avail >= 256 ? p : NES_PAGE_SLOW;
+#endif
     }
     return *slot == NES_PAGE_SLOW ? NULL : *slot;
 }
 
 /* One window of host memory in a space: mapped at base (size bytes, with
  * flags) when ptr is set, re-pointed as ptr moves, disabled when it's NULL. */
+#ifdef GEMU_REALMODE
+/* (GEMU16 real mode: no spaces - the window is its pointer, and moving it
+ * is a new generation of both buses) */
+static NesCore *nes_window_core;
+static void nes_window(GemuSpace *sp, GemuMapping **map, GemuHuge *cur, uint32_t base,
+                       uint32_t size, unsigned flags, GemuHuge ptr, const char *name) {
+    (void)sp; (void)map; (void)base; (void)size; (void)flags; (void)name;
+    if (*cur != ptr) {
+        *cur = ptr;
+        nes_window_core->gen++;
+    }
+}
+#else
 static void nes_window(GemuSpace *sp, GemuMapping **map, GemuHuge *cur, uint32_t base,
                        uint32_t size, unsigned flags, GemuHuge ptr, const char *name) {
     if (!ptr) {
@@ -1519,6 +1654,7 @@ static void nes_window(GemuSpace *sp, GemuMapping **map, GemuHuge *cur, uint32_t
     }
     *cur = *map ? ptr : NULL;
 }
+#endif
 
 /* The board's windows as plain memory in the spaces, where the board reads
  * them plainly: PRG ROM read-only (no prg_read hook, as MMC5's RAM windows
@@ -1530,7 +1666,10 @@ static void nes_window(GemuSpace *sp, GemuMapping **map, GemuHuge *cur, uint32_t
  * another cartridge. */
 static void nes_maps_sync(NesState *s) {
     NesCore *c = s->core;
-    if (!c || !c->bus) return;
+    if (!c || !c->bus_gen) return;
+#ifdef GEMU_REALMODE
+    nes_window_core = c;
+#endif
     NesCart *k = &s->cart;
     bool board = k->ops != NULL;
     bool prg = board && k->prg && !k->ops->prg_read && !s->fds_enabled;
@@ -1552,14 +1691,16 @@ static void nes_maps_sync(NesState *s) {
                    0, ciram ? (GemuHuge)(s->ppu.vram + rp2c02_ciram_index(&s->ppu, (uint16_t)(0x2000u + 0x400u * (unsigned)i)))
                             : NULL, "CIRAM");
 }
+#ifndef GEMU_REALMODE
 static GemuSpace *nes_space_ppu(const NesState *s) { return s->core->ppu_bus; }
+#endif
 
 /* The PPU's direct reads (rp2c02.h): its bus's plain-memory pages, as
  * nes_ppu_space_r() reads them, refilled when its map has changed since. */
 static void nes_ppu_pages(NesState *s) {
     NesCore *c = s->core;
-    if (!c || !c->ppu_bus) return;
-    const uint32_t *gen = gemu_space_generation_ptr(c->ppu_bus);
+    if (!c || !c->ppu_bus_gen) return;
+    const uint32_t *gen = c->ppu_bus_gen;
     if (s->ppu.rd_gen == gen && s->ppu.rd_gen_ok == *gen) return;
     for (unsigned i = 0; i < 63; i++) {
         s->ppu.rd_page[i] = nes_ppu_page(s, (uint16_t)(i << 8), false);
@@ -1590,6 +1731,9 @@ static void nes_lines_nmi(NesState *s) {
 
 /* The Game Genie's codes changed (the front end rebuilt gg_patches). */
 void nes_gg_changed(NesState *s) {
+#ifdef GEMU_REALMODE
+    if (s->core) s->core->gen++;       /* (nes_lite_page(): $8000 up) */
+#endif
     if (s->core && s->core->gg)
         gemu_mapping_enable(s->core->gg, s->gg_count > 0);
 }
@@ -1597,6 +1741,11 @@ void nes_gg_changed(NesState *s) {
 /* The spaces' mappings for this console (see "The CPU's bus"). */
 static bool nes_bus_build(NesState *s) {
     NesCore *c = s->core;
+#ifdef GEMU_REALMODE
+    c->gen = 1;
+    c->bus_gen = c->ppu_bus_gen = &c->gen;
+    return true;
+#else
     GemuMachine *m = c->machine;
     if (!(c->bus = gemu_space_new(m, "program", 16, 8, GEMU_LITTLE_ENDIAN)) ||
         !(c->ppu_bus = gemu_space_new(m, "ppu", 14, 8, GEMU_LITTLE_ENDIAN)))
@@ -1620,6 +1769,7 @@ static bool nes_bus_build(NesState *s) {
          gemu_space_map(c->ppu_bus, 0x0000, 0x2000, &nes_ppu_chr, s, 0, 0) &&
          gemu_space_map(c->ppu_bus, 0x2000, 0x1F00, &nes_ppu_nt, s, 0, 0);
     return ok;
+#endif
 }
 
 /* NMI from the PPU, /IRQ from the APU and the cartridge (wired-OR). */
@@ -1772,9 +1922,10 @@ static bool nes_screen_build(NesState *s) {
     if (!(c->screen = gemu_screen_new(c->ppu, "screen")))
         return false;
 #ifdef GEMU_REALMODE
-    /* (GEMU16 real mode: the screen's bitmap is the PPU's frame, 61 KB
-     * saved; the palette's mask drops the emphasis bits) */
-    if (!gemu_screen_set_size_shared(c->screen, RP2C02_WIDTH, RP2C02_HEIGHT, s->ppu.pixels))
+    /* (GEMU16 real mode: the screen's bitmap is the PPU's band of lines,
+     * 61 KB saved; the palette's mask drops the emphasis bits) */
+    if (!gemu_screen_set_size_shared(c->screen, RP2C02_WIDTH, RP2C02_HEIGHT, s->ppu.pixels,
+                                     RP2C02_BAND))
         return false;
 #else
     if (!gemu_screen_set_size(c->screen, RP2C02_WIDTH, RP2C02_HEIGHT))
@@ -1842,6 +1993,9 @@ static uint32_t nes_exec_elapsed(void *ud) {
 /* (GEMU16: GEMU's nes_lines_resync(), which nothing calls, is left out) */
 static NesState *nes_of(GemuDevice *d) { return *(NesState **)d->priv; }
 
+#ifdef GEMU_CODESEG
+#pragma code_seg("machine_nes_COLD", "CODE")   /* (GEMU16 real mode: see below) */
+#endif
 static void nes_board_describe(GemuDevice *d, char *buf, size_t len) {
     const NesState *s = nes_of(d);
     snprintf(buf, len,
@@ -2210,6 +2364,10 @@ void nes_eject_cartridge(NesState *s) {
     s->cart_path_buf[0] = '\0';
 }
 
+#ifdef GEMU_CODESEG
+#pragma code_seg(GEMU_CODESEG, "CODE")
+#endif
+
 void nes_apply_pins(NesState *s) { nes_pins_apply(s); }
 
 /* Real time: wait until the host catches up with the machine's time (the
@@ -2243,5 +2401,8 @@ void nes_run_frame(NesState *s) {
              s->cpu.nmi ? 1 : 0, s->cpu.irq ? 1 : 0);
     /* the frame's audio out to the host: the APU's stream, through the mixer */
     nes_sync_apu_to_cpu(s, nes_cycles(s));
+#ifdef GEMU_REALMODE
+    if (!s->apu.audio_dev) return;   /* (no sound to mix: apu2a03.c makes none) */
+#endif
     gemu_mixer_run(s->core->machine);
 }

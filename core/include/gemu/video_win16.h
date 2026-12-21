@@ -49,6 +49,13 @@ void            gemu_video_win16_destroy(GemuVideoWin16 *v);
 void gemu_video_win16_take_indexed(GemuVideoWin16 *v, const uint8_t *px,
                                    const uint8_t *const *rows, const uint32_t *pal,
                                    unsigned mask, int w, int h);
+#ifdef GEMU_REALMODE
+/* (GEMU16 real mode) Rows y0 .. y0+n-1 of a w x h frame (rows[y]: row y,
+ * all h of them, for as long as the window has the frame) taken in */
+void gemu_video_win16_take_band(GemuVideoWin16 *v, const uint8_t *const *rows,
+                                const uint32_t *pal, unsigned mask, int w, int h,
+                                int y0, int n);
+#endif
 /* Draw what's been taken in since the last draw. */
 void gemu_video_win16_draw(GemuVideoWin16 *v);
 bool gemu_video_win16_pending(const GemuVideoWin16 *v);   /* taken in, not drawn */

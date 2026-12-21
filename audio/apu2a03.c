@@ -188,6 +188,18 @@ static void clock_frame(Apu2a03 *a, bool half) {
 
 /* ── APU tick (one CPU cycle) ────────────────────────────────────────────── */
 
+/* Whether output samples are made.  (GEMU16 real mode: only for a sound
+ * device - without one, the mixing's float and double arithmetic, in
+ * software on a 286 or 386, cost more than the rest of the APU) */
+static inline bool apu_samples(const Apu2a03 *a) {
+#ifdef GEMU_REALMODE
+    return a->audio_dev != NULL;
+#else
+    (void)a;
+    return true;
+#endif
+}
+
 static inline void tick_one(Apu2a03 *a) {
     a->cycle++;
     a->apu_clk = !a->apu_clk;
@@ -301,6 +313,7 @@ static inline void tick_one(Apu2a03 *a) {
     }
 
     /* Sample generation */
+    if (!apu_samples(a)) return;
     a->sample_acc += 1.0;
     if (a->sample_acc >= a->clock_pps) {
         a->sample_acc -= a->clock_pps;
@@ -365,19 +378,22 @@ static void fast_forward(Apu2a03 *a, uint32_t n) {
         if (a->dmc.buf_empty && a->dmc.bytes_rem > 0) a->dmc.dma_pending = true;
     }
     a->fc_div += n;
-    a->sample_acc += (double)n;   /* exact: the same as n additions of 1.0 */
+    if (apu_samples(a)) a->sample_acc += (double)n;   /* exact: the same as n additions of 1.0 */
     a->cycle += n;
 }
 
 /* Cycles from now to the next event's tick (1 = the next cycle). */
 static uint64_t next_event(const Apu2a03 *a) {
+    uint64_t d = (uint64_t)1 << 30;
     /* the next output sample: sample_acc + d >= clock_pps */
-    double room = a->clock_pps - a->sample_acc;
-    /* (GEMU16: room is a sample's cycles, about 41: through int32_t, an
-     * inline conversion, not Watcom's __FDU87 call for uint64_t) */
-    uint64_t d = room < 1.0 ? 1u : room < 2147483647.0 ? (uint32_t)(int32_t)room : (uint64_t)room;
-    if (a->sample_acc + (double)d < a->clock_pps) d++;
-    while (d > 1 && a->sample_acc + (double)(d - 1) >= a->clock_pps) d--;
+    if (apu_samples(a)) {
+        double room = a->clock_pps - a->sample_acc;
+        /* (GEMU16: room is a sample's cycles, about 41: through int32_t, an
+         * inline conversion, not Watcom's __FDU87 call for uint64_t) */
+        d = room < 1.0 ? 1u : room < 2147483647.0 ? (uint32_t)(int32_t)room : (uint64_t)room;
+        if (a->sample_acc + (double)d < a->clock_pps) d++;
+        while (d > 1 && a->sample_acc + (double)(d - 1) >= a->clock_pps) d--;
+    }
 
     const FcSteps *fs = &fc_steps[a->pal];
     /* (GEMU16: Watcom wants constant auto initialisers: fill by hand) */

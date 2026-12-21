@@ -55,10 +55,12 @@ GemuDevice *gemu_screen_device(const GemuScreen *s);
  * w:h of the whole picture, 0:0 for square pixels. */
 bool gemu_screen_set_size(GemuScreen *s, int width, int height);
 /* (GEMU16) The same, the bitmap being the caller's pix, one block of
- * width x height bytes (65,500 at most) that outlives the screen, not
+ * width x band bytes (65,500 at most) that outlives the screen, not
  * cleared: a chip that draws its own frame lends it, rather than the screen
- * keeping a copy.  Its update callback then has nothing to copy. */
-bool gemu_screen_set_size_shared(GemuScreen *s, int width, int height, uint8_t *pix);
+ * keeping a copy.  Its update callback then has nothing to copy.  Line y is
+ * pix's row y % band: band is height for the whole frame, less for a chip
+ * that keeps only the last few lines (and hands them on as it goes). */
+bool gemu_screen_set_size_shared(GemuScreen *s, int width, int height, uint8_t *pix, int band);
 /* Its colours, a power of two of them; the screen keeps the pointer, and the
  * colours may change.  Black until it's set. */
 void gemu_screen_set_palette(GemuScreen *s, const uint32_t *pal, unsigned colours);

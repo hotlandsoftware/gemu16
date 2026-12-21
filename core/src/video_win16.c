@@ -61,6 +61,16 @@ struct GemuVideoWin16 {
     HBITMAP   mono, mono_old;      /* a strip's mask of one colour */
     int       mono_w, mono_h;
     uint8_t  *bits;                /* ... its bits, as SetBitmapBits takes them */
+    /* A strip of many colours in the display's own format (dev_ready()) */
+    HDC       ddc;                 /* a memory DC like the screen's, dev selected */
+    HBITMAP   dev, dev_old;
+    int       dev_w, dev_h;
+    uint8_t  *dbits;               /* dev's bits, as SetBitmapBits takes them */
+    int       dev_kind;            /* DEV_...: what the format is */
+    int       dev_planes;
+    unsigned  dev_bpr;             /* bytes of a row of one plane (whole WORDs) */
+    bool      dev_stale;           /* dev_pat isn't for bmi.pal's colours */
+    uint8_t   dev_pat[4][256];     /* colour i: its planes' bits (bit k plane k), or its byte */
 #endif
     /* framebuffer area taken in but not drawn yet (x1 < 0: none) */
     int       pend_x0, pend_y0, pend_x1, pend_y1;
@@ -148,6 +158,189 @@ static void fill(HDC dc, int x, int y, int w, int h, COLORREF c) {
     DeleteObject(b);
 }
 
+/* More colours, in one blit: the strip as a bitmap compatible with the
+ * screen, its bits in the display's own format, which GEMU finds out by
+ * asking GDI to fill a little bitmap with known colours and reading its
+ * bits back.  Two formats are known: planes of a bit a pixel (EGA, VGA:
+ * each row's planes one after another, or each plane's rows), or a byte a
+ * pixel; a display of any other format gets the masks.  The colours are
+ * dithered: dev_find_colours().  (A mask a colour took about 70% of the
+ * NES's time on Windows 2; this, a quarter of that.) */
+#define DEV_UNKNOWN   0
+#define DEV_NONE      1            /* masks */
+#define DEV_ROW_PLANES 2           /* row 0's planes, row 1's ... */
+#define DEV_PLANE_ROWS 3           /* plane 0's rows, plane 1's ... */
+#define DEV_BYTES     4            /* a byte a pixel */
+
+/* The probe (16 x 2) filled: row 0 colour a, row 1 colour b; its bits */
+static bool dev_probe(GemuVideoWin16 *v, HBITMAP probe, COLORREF a, COLORREF b,
+                      uint8_t *buf, unsigned n) {
+    HBRUSH br = CreateSolidBrush(a), old = SelectObject(v->ddc, br);
+    PatBlt(v->ddc, 0, 0, 16, 1, PATCOPY);
+    SelectObject(v->ddc, old);
+    DeleteObject(br);
+    br = CreateSolidBrush(b);
+    old = SelectObject(v->ddc, br);
+    PatBlt(v->ddc, 0, 1, 16, 1, PATCOPY);
+    SelectObject(v->ddc, old);
+    DeleteObject(br);
+    memset(buf, 0x55, n);
+    return GetBitmapBits(probe, (LONG)n, buf) == (LONG)n;
+}
+
+/* dev_kind, dev_planes found out; ddc made */
+static void dev_find_format(GemuVideoWin16 *v, HDC dc) {
+    int planes = GetDeviceCaps(dc, PLANES), bpp = GetDeviceCaps(dc, BITSPIXEL);
+    v->dev_kind = DEV_NONE;
+    if (!((bpp == 1 && planes >= 2 && planes <= 4) || (bpp == 8 && planes == 1))) return;
+    if (!v->ddc && !(v->ddc = CreateCompatibleDC(dc))) return;
+    HBITMAP probe = CreateCompatibleBitmap(dc, 16, 2);
+    if (!probe) return;
+    HBITMAP old = SelectObject(v->ddc, probe);
+    uint8_t buf[32];
+    unsigned n = bpp == 8 ? 32u : 4u * (unsigned)planes;     /* 2 rows of 16 */
+    if (dev_probe(v, probe, RGB(255, 255, 255), RGB(0, 0, 0), buf, n)) {
+        if (bpp == 8) {
+            if (buf[0] != buf[16] && buf[0] == buf[15] && buf[16] == buf[31])
+                v->dev_kind = DEV_BYTES;
+        } else {
+            bool rows = true, plns = true;
+            for (unsigned i = 0; i < n; i++) {
+                /* by rows: row 0's planes (all set), then row 1's (none);
+                 * by planes: each plane's row 0 (set), then its row 1 */
+                uint8_t by_row = i < n / 2 ? 0xFF : 0x00;
+                uint8_t by_plane = (i & 3u) < 2 ? 0xFF : 0x00;
+                if (buf[i] != by_row) rows = false;
+                if (buf[i] != by_plane) plns = false;
+            }
+            if (rows != plns) v->dev_kind = rows ? DEV_ROW_PLANES : DEV_PLANE_ROWS;
+        }
+    }
+    v->dev_planes = bpp == 8 ? 1 : planes;
+    SelectObject(v->ddc, old);
+    DeleteObject(probe);
+}
+
+/* dev_pat for bmi.pal's colours, dithered: the screen's eight colours of
+ * full or no red, green and blue (on a VGA the bright ones; Windows 2's
+ * EGA and VGA drivers may have only those), a 2 x 2 ordered dither of each
+ * of the three - a light blue a check of blue and white, say, as the
+ * masks' brushes would dither it.  dev_pat[k][c]: colour c at position k,
+ * (x & 1) + 2 * (y & 1). */
+static void dev_find_colours(GemuVideoWin16 *v, HDC dc) {
+    static const uint8_t thr[4] = { 32, 159, 223, 96 };    /* (Bayer 0 2 / 3 1) */
+    HBITMAP probe = CreateCompatibleBitmap(dc, 16, 2);
+    if (!probe) return;
+    HBITMAP old = SelectObject(v->ddc, probe);
+    uint8_t buf[32], pats[8];
+    unsigned n = v->dev_kind == DEV_BYTES ? 32u : 4u * (unsigned)v->dev_planes;
+    for (unsigned i = 0; i < 8; i++) {
+        COLORREF have = GetNearestColor(dc, RGB(i & 1u ? 255 : 0, i & 2u ? 255 : 0, i & 4u ? 255 : 0));
+        uint8_t pat = 0;
+        if (dev_probe(v, probe, have, have, buf, n)) {
+            if (v->dev_kind == DEV_BYTES) pat = buf[0];
+            else
+                for (int k = 0; k < v->dev_planes; k++) {
+                    unsigned at = v->dev_kind == DEV_ROW_PLANES ? 2u * (unsigned)k : 4u * (unsigned)k;
+                    if (buf[at] & 0x80u) pat |= (uint8_t)(1u << k);
+                }
+        }
+        pats[i] = pat;
+    }
+    for (unsigned c = 0; c <= v->mask; c++) {
+        const RGBQUAD *q = &v->bmi.pal[c];
+        for (unsigned k = 0; k < 4; k++)
+            v->dev_pat[k][c] = pats[(q->rgbRed > thr[k] ? 1u : 0u) |
+                                    (q->rgbGreen > thr[k] ? 2u : 0u) |
+                                    (q->rgbBlue > thr[k] ? 4u : 0u)];
+    }
+    SelectObject(v->ddc, old);
+    DeleteObject(probe);
+    v->dev_stale = false;
+}
+
+/* The device strip at least w x rows, its format and colours known; false:
+ * use the masks */
+static bool dev_ready(GemuVideoWin16 *v, HDC dc, int w, int rows) {
+    if (v->dev_kind == DEV_UNKNOWN) dev_find_format(v, dc);
+    if (v->dev_kind == DEV_NONE) return false;
+    if (!v->dev || v->dev_w < w || v->dev_h < rows) {
+        if (v->dev) {
+            SelectObject(v->ddc, v->dev_old);
+            DeleteObject(v->dev);
+            v->dev = NULL;
+        }
+        free(v->dbits);
+        v->dbits = NULL;
+        v->dev_bpr = v->dev_kind == DEV_BYTES ? ((unsigned)w + 1u) & ~1u
+                                              : ((unsigned)w + 15u) / 16u * 2u;
+        if ((uint32_t)v->dev_bpr * (unsigned)v->dev_planes * (unsigned)rows > 60000UL ||
+            !(v->dbits = malloc(v->dev_bpr * (unsigned)v->dev_planes * (unsigned)rows)) ||
+            !(v->dev = CreateCompatibleBitmap(dc, w, rows))) {
+            v->dev_kind = DEV_NONE;
+            return false;
+        }
+        v->dev_old = SelectObject(v->ddc, v->dev);
+        v->dev_w = w;
+        v->dev_h = rows;
+        v->dev_stale = true;
+    }
+    if (v->dev_stale) {
+        SelectObject(v->ddc, v->dev_old);    /* (the probe goes in its place) */
+        dev_find_colours(v, dc);
+        SelectObject(v->ddc, v->dev);
+    }
+    return true;
+}
+
+/* The strip (cols x rows, bottom row first) into dev's bits; drawn */
+static void dev_blit(GemuVideoWin16 *v, HDC dc, int x, int y, int cols, int rows,
+                     unsigned stride) {
+    const unsigned bpr = v->dev_bpr, np = (unsigned)v->dev_planes;
+    for (int r = 0; r < rows; r++) {
+        const uint8_t *in = v->strip + stride * (unsigned)(rows - 1 - r);
+        /* (the dither's positions: the screen's, x even then odd) */
+        const uint8_t *pe = v->dev_pat[((unsigned)(y + r) & 1u) * 2u + ((unsigned)x & 1u)];
+        const uint8_t *po = v->dev_pat[((unsigned)(y + r) & 1u) * 2u + ((unsigned)(x + 1) & 1u)];
+        if (v->dev_kind == DEV_BYTES) {
+            uint8_t *o = v->dbits + bpr * (unsigned)r;
+            for (int i = 0; i < cols; i++) o[i] = (i & 1 ? po : pe)[in[i]];
+            continue;
+        }
+        uint8_t *o0, *o1, *o2, *o3;
+        unsigned step;
+        if (v->dev_kind == DEV_ROW_PLANES) {
+            o0 = v->dbits + bpr * np * (unsigned)r;
+            step = bpr;
+        } else {
+            o0 = v->dbits + bpr * (unsigned)r;
+            step = bpr * (unsigned)v->dev_h;
+        }
+        o1 = np > 1 ? o0 + step : o0;
+        o2 = np > 2 ? o1 + step : o0;
+        o3 = np > 3 ? o2 + step : o0;
+        for (int i = 0; i < cols; i += 8) {
+            unsigned b0 = 0, b1 = 0, b2 = 0, b3 = 0;
+            int m = cols - i < 8 ? cols - i : 8;
+            for (int j = 0; j < m; j++) {
+                unsigned p = (j & 1 ? po : pe)[in[i + j]];
+                b0 = (b0 << 1) | (p & 1u);
+                b1 = (b1 << 1) | ((p >> 1) & 1u);
+                b2 = (b2 << 1) | ((p >> 2) & 1u);
+                b3 = (b3 << 1) | ((p >> 3) & 1u);
+            }
+            int sh = 8 - m;
+            /* (planes past dev_planes write plane 0's byte again, before it) */
+            o3[i >> 3] = (uint8_t)(b3 << sh);
+            o2[i >> 3] = (uint8_t)(b2 << sh);
+            o1[i >> 3] = (uint8_t)(b1 << sh);
+            o0[i >> 3] = (uint8_t)(b0 << sh);
+        }
+    }
+    SetBitmapBits(v->dev, (DWORD)bpr * np * (unsigned)v->dev_h, v->dbits);
+    BitBlt(dc, x, y, cols, rows, v->ddc, 0, 0, SRCCOPY);
+}
+
 /* Draw the strip at x, y: two colours (most machines GEMU16 runs in 640 KB)
  * in one blit, the mask of colour 1 with the text and background colours
  * set to the two; more, colour 0 first and each other colour's mask over it
@@ -166,6 +359,10 @@ static void blit_strip(GemuVideoWin16 *v, HDC dc, int x, int y, int cols, int ro
         SetTextColor(dc, colour(v, 0));
         SetBkColor(dc, colour(v, 1));
         BitBlt(dc, x, y, cols, rows, v->mdc, 0, 0, SRCCOPY);
+        return;
+    }
+    if (dev_ready(v, dc, v->mono_w, v->mono_h)) {
+        dev_blit(v, dc, x, y, cols, rows, stride);
         return;
     }
     fill(dc, x, y, cols, rows, colour(v, 0));
@@ -366,6 +563,9 @@ static bool set_palette(GemuVideoWin16 *v, const uint32_t *pal, unsigned mask) {
         }
     }
     if (changed) v->hpal_stale = true;
+#ifdef GEMU_WIN2
+    if (changed) v->dev_stale = true;
+#endif
     v->mask = mask;
     v->bmi.h.biClrUsed = mask + 1;
     return changed;
@@ -410,9 +610,11 @@ void gemu_video_win16_take_indexed(GemuVideoWin16 *v, const uint8_t *px,
     if (!rows && (long)w * h > 65000L) return;
     mask &= 0xFFu;
 #ifdef GEMU_REALMODE
-    /* (GEMU16 real mode: no copy of the frame - 61 KB of the NES's - the
-     * window draws from the caller's rows, which live as long as its
-     * machine, and all of them each time: no old frame to compare with) */
+    if (rows) {
+        gemu_video_win16_take_band(v, rows, pal, mask, w, h, 0, h);
+        return;
+    }
+    /* (one block: rows of the window's own pointing into it) */
     if (w != v->fb_w || h != v->fb_h) {
         free_fb(v);
         if (!(v->fb = malloc((size_t)h * sizeof(*v->fb)))) return;
@@ -421,8 +623,7 @@ void gemu_video_win16_take_indexed(GemuVideoWin16 *v, const uint8_t *px,
         v->sc_valid = false;
         InvalidateRect(v->hwnd, NULL, FALSE);
     }
-    for (int y = 0; y < h; y++)
-        v->fb[y] = (uint8_t *)(rows ? rows[y] : px + (size_t)y * w);
+    for (int y = 0; y < h; y++) v->fb[y] = (uint8_t *)px + (size_t)y * w;
     set_palette(v, pal, mask);
     v->pend_x0 = 0; v->pend_y0 = 0;
     v->pend_x1 = w - 1; v->pend_y1 = h - 1;
@@ -458,6 +659,35 @@ void gemu_video_win16_take_indexed(GemuVideoWin16 *v, const uint8_t *px,
     }
 #endif
 }
+
+#ifdef GEMU_REALMODE
+/* (GEMU16 real mode: no copy of the frame - 61 KB of the NES's - the window
+ * draws from the caller's rows, which live as long as its machine; each
+ * band all of it: no old frame to compare with) */
+void gemu_video_win16_take_band(GemuVideoWin16 *v, const uint8_t *const *rows,
+                                const uint32_t *pal, unsigned mask, int w, int h,
+                                int y0, int n) {
+    if (!v || !rows || !pal || w <= 0 || h <= 0 || h > 4096 || y0 < 0 || n <= 0 || y0 + n > h)
+        return;
+    if (w != v->fb_w || h != v->fb_h) {
+        free_fb(v);
+        if (!(v->fb = malloc((size_t)h * sizeof(*v->fb)))) return;
+        v->fb_w = w;
+        v->fb_h = h;
+        v->sc_valid = false;
+        InvalidateRect(v->hwnd, NULL, FALSE);
+    }
+    for (int y = 0; y < h; y++) v->fb[y] = (uint8_t *)rows[y];
+    set_palette(v, pal, mask & 0xFFu);
+    if (v->pend_x1 < 0) { v->pend_y0 = y0; v->pend_y1 = y0 + n - 1; }
+    else {
+        if (y0 < v->pend_y0) v->pend_y0 = y0;
+        if (y0 + n - 1 > v->pend_y1) v->pend_y1 = y0 + n - 1;
+    }
+    v->pend_x0 = 0;
+    v->pend_x1 = w - 1;
+}
+#endif
 
 bool gemu_video_win16_pending(const GemuVideoWin16 *v) { return v && v->pend_x1 >= 0; }
 
@@ -515,6 +745,12 @@ LRESULT CALLBACK __export gemu_video_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPA
         return result;
     return DefWindowProc(hwnd, msg, wp, lp);
 }
+
+/* (GEMU16 real mode: making the window and taking it down - a code segment of its own, so
+ * that Windows needn't keep it in memory with the rest while a machine runs) */
+#ifdef GEMU_CODESEG
+#pragma code_seg("video_win16_COLD", "CODE")
+#endif
 
 static bool register_class(void) {
     static bool done;
@@ -612,12 +848,22 @@ void gemu_video_win16_destroy(GemuVideoWin16 *v) {
     }
     if (v->mono) DeleteObject(v->mono);
     free(v->bits);
+    if (v->ddc) {
+        if (v->dev) SelectObject(v->ddc, v->dev_old);
+        DeleteDC(v->ddc);
+    }
+    if (v->dev) DeleteObject(v->dev);
+    free(v->dbits);
 #endif
     free_fb(v);
     free(v->strip);
     free(v->xmap);
     free(v);
 }
+
+#ifdef GEMU_CODESEG
+#pragma code_seg(GEMU_CODESEG, "CODE")
+#endif
 
 void gemu_video_win16_poll(void) {
     MSG msg;
@@ -628,6 +874,10 @@ void gemu_video_win16_poll(void) {
 }
 
 HWND gemu_video_win16_window(const GemuVideoWin16 *v) { return v ? v->hwnd : NULL; }
+
+#ifdef GEMU_CODESEG
+#pragma code_seg("video_win16_COLD", "CODE")
+#endif
 
 void gemu_video_win16_set_title(GemuVideoWin16 *v, const char *title) {
     SetWindowText(v->hwnd, title ? title : "GEMU");

@@ -177,6 +177,13 @@ static const GemuActionDef vs_nes_actions[VS_NES_N_ACTIONS] = {
 };
 
 
+/* (GEMU16 real mode: what doesn't run with every frame - saves, cheats, the
+ * media, input settings, setting up - is a code segment of its own,
+ * nes_frontend_COLD, that Windows needn't keep while the console runs) */
+#ifdef GEMU_CODESEG
+#pragma code_seg("nes_frontend_COLD", "CODE")
+#endif
+
 /* ── Battery-backed SRAM persistence ────────────────────────────────────── */
 
 void nes_ui_game_name(const char *path, char *out, size_t len) {
@@ -521,6 +528,10 @@ static void nes_media_status(void *ud, char *buf, size_t buf_len) {
 }
 
 
+#ifdef GEMU_CODESEG
+#pragma code_seg(GEMU_CODESEG, "CODE")
+#endif
+
 /* ── Controller input ────────────────────────────────────────────────────── */
 
 /* held: bitmask returned by gemu_display_poll() this frame (0 if headless) */
@@ -593,6 +604,10 @@ static void nes_handle_keys(NesState *s, uint32_t held) {
         s->ctrl_inject_frames--;
     }
 }
+
+#ifdef GEMU_CODESEG
+#pragma code_seg("nes_frontend_COLD", "CODE")
+#endif
 
 /* ── Input: the window's actions and Input pages for what's plugged in ──── */
 
@@ -932,11 +947,37 @@ static void nes_monitor_setup(NesState *s) {
  * "step" (mid-frame: the lines drawn so far over the last frame's), so the
  * window follows single-stepping while paused.  (GEMU16: always its
  * palette-index frame - GEMU's indexed path.) */
+#ifdef GEMU_CODESEG
+#pragma code_seg(GEMU_CODESEG, "CODE")
+#endif
+
+#ifdef GEMU_REALMODE
+/* (GEMU16 real mode: the PPU keeps a band of lines, not the frame - each
+ * band is drawn as the PPU finishes it (rp2c02.h's band_done); line y is
+ * row y % RP2C02_BAND, g_band_rows[y]) */
+static const uint8_t *g_band_rows[RP2C02_HEIGHT];
+
+static void nes_band_done(void *ud, int first, int n) {
+    NesState *s = ud;
+    if (g_display)
+        gemu_display_render_band(g_display, g_band_rows, rp2c02_rgb(&s->ppu), 0x3Fu,
+                                 RP2C02_WIDTH, RP2C02_HEIGHT, first, n);
+}
+
+static void nes_band_start(NesState *s) {
+    for (int y = 0; y < RP2C02_HEIGHT; y++) g_band_rows[y] = RP2C02_ROW(&s->ppu, y);
+    s->ppu.band_ud = s;
+    s->ppu.band_done = nes_band_done;
+}
+
+static void nes_present_frame(NesState *s) { (void)s; }
+#else
 static void nes_present_frame(NesState *s) {
     if (g_display)
         gemu_display_render_indexed(g_display, s->ppu.pixels, rp2c02_rgb(&s->ppu), 0x3Fu,
                                     RP2C02_WIDTH, RP2C02_HEIGHT);
 }
+#endif
 
 /* Audio queue threshold for sync: allow up to 3 frames of latency (~50 ms).
  * ~735 samples/frame * 3 frames * 4 bytes/float = 8820 bytes */
@@ -950,6 +991,9 @@ static void nes_reset_or_np(NesState *s) {
 
 void nes_run(NesState *s, const MosConfig *cfg) {
     gemu_monitor_start(s->monitor);
+#ifdef GEMU_REALMODE
+    nes_band_start(s);
+#endif
 
     bool quit = false;
     while (!quit) {

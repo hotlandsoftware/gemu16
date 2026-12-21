@@ -59,6 +59,12 @@ struct GemuDisplay {
                                 const uint8_t *const *rows, const uint32_t *pal,
                                 unsigned mask, int w, int h);
     void     (*do_draw)     (struct GemuDisplay *);   /* what's been taken in since the last */
+#ifdef GEMU_REALMODE
+    /* (GEMU16 real mode) Rows y0 .. y0+n-1 of a w x h frame, taken in */
+    void     (*do_take_band)(struct GemuDisplay *, const uint8_t *const *rows,
+                             const uint32_t *pal, unsigned mask, int w, int h, int y0, int n);
+    bool       band_draw;                         /* this frame's bands are drawn */
+#endif
     uint32_t (*do_poll)     (struct GemuDisplay *);   /* returns new held mask */
     void     (*do_set_title)(struct GemuDisplay *, const char *);
     /* Another picture size and shape, at the window's whole-number scale */

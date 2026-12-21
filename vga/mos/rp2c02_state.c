@@ -33,7 +33,7 @@ bool rp2c02_state_add(GemuDevice *d, const char *prefix, Rp2c02 *x) {
     M(n_spr); M(spr0_next); M(spr0_active);
     M(spr_is_zero); M(spr_shift_lo); M(spr_shift_hi); M(spr_attr); M(spr_x);
     ok &= gemu_state_add_named(d, prefix, "pixels", x->pixels,
-                               (size_t)RP2C02_WIDTH * RP2C02_HEIGHT, 1);   /* GEMU16: its own block */
+                               (size_t)RP2C02_WIDTH * RP2C02_BAND, 1);   /* GEMU16: its own block */
     M(mirror);
     return ok;
 }
