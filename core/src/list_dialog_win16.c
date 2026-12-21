@@ -176,3 +176,141 @@ bool gemu_line_dialog_win16(HWND owner, const char *title, const char *prompt,
                             char *buf, size_t len) {
     return len > 1 && run(owner, title, prompt, "OK", NULL, 0, 0, buf, len) == 0;
 }
+
+#ifdef GEMU_WIN2
+/* ── Windows 1.0x's message box ──────────────────────────────────────────── */
+
+#define MSG_CLASS   "GemuMessageWindow"
+#define MSG_COLUMNS 50               /* the text's, in characters */
+
+typedef struct {
+    int  answer;
+    bool done;
+} MsgBox;
+
+LRESULT CALLBACK __export gemu_msgbox_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    MsgBox *mb = (MsgBox *)GetWindowLong(hwnd, 0);
+    if (!mb) return DefWindowProc(hwnd, msg, wp, lp);
+    switch (msg) {
+    case WM_CLOSE:
+        mb->answer = IDCANCEL;
+        mb->done = true;
+        return 0;
+    case WM_COMMAND:
+        if (wp == IDOK || wp == IDYES || wp == IDNO || wp == IDCANCEL) {
+            mb->answer = (int)wp;
+            mb->done = true;
+            return 0;
+        }
+        break;
+    }
+    return DefWindowProc(hwnd, msg, wp, lp);
+}
+
+/* How many lines text takes, wrapped at cols characters (about: the font
+ * isn't fixed) */
+static int text_lines(const char *text, int cols) {
+    int lines = 0;
+    for (const char *p = text;;) {
+        const char *e = strchr(p, '\n');
+        int n = e ? (int)(e - p) : (int)strlen(p);
+        lines += n ? (n + cols - 1) / cols : 1;
+        if (!e) break;
+        p = e + 1;
+    }
+    return lines;
+}
+
+int gemu_win16_message_box(HWND owner, const char *text, const char *title, UINT flags) {
+    if (LOBYTE(LOWORD(GetVersion())) >= 2)
+        return MessageBox(owner, text, title, flags);
+
+    static bool registered;
+    if (!registered) {
+        WNDCLASS wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc   = gemu_msgbox_wndproc;
+        wc.cbWndExtra    = sizeof(MsgBox *);
+        wc.hInstance     = gemu_win16_instance;
+        wc.hCursor       = LoadCursor(0, IDC_ARROW);
+        wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+        wc.lpszClassName = MSG_CLASS;
+        registered = RegisterClass(&wc) != 0 || gemu_win16_previous;
+        if (!registered) return MessageBox(owner, text, title, flags);
+    }
+
+    /* the STATIC breaks lines at "\r\n" (and shows an empty line's as a
+     * block: a space on it; none after the last line) */
+    char buf[640];
+    size_t o = 0, end = strlen(text);
+    while (end && text[end - 1] == '\n') end--;
+    for (const char *p = text; p < text + end && o + 4 < sizeof(buf); p++) {
+        if (*p == '\n') {
+            if (p == text || p[-1] == '\n') buf[o++] = ' ';
+            buf[o++] = '\r';
+        }
+        buf[o++] = *p;
+    }
+    buf[o] = 0;
+
+    bool yes_no = (flags & MB_TYPEMASK) == MB_YESNO;
+    int cw, ch;
+    gemu_win16_dialog_units(&cw, &ch);
+    int m = cw, bw = 9 * cw, bh = ch * 7 / 4, w = MSG_COLUMNS * cw + 2 * m;
+    int text_h = (text_lines(text, MSG_COLUMNS - 4) + 1) * ch;
+    int buttons_y = m + text_h + m;
+    int h = buttons_y + bh + m;
+
+    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    RECT r;
+    SetRect(&r, 0, 0, w, h);
+    AdjustWindowRect(&r, style, FALSE);
+    int ww = r.right - r.left, wh = r.bottom - r.top;
+    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    int x = (sw - ww) / 2, y = (sh - wh) / 2;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+
+    MsgBox mb;
+    mb.answer = yes_no ? IDNO : IDOK;
+    mb.done = false;
+    HWND hwnd = CreateWindow(MSG_CLASS, title, style, x, y, ww, wh, owner, 0,
+                             gemu_win16_instance, NULL);
+    if (!hwnd) return MessageBox(owner, text, title, flags);
+    control(hwnd, "STATIC", buf, SS_LEFT, m, m, w - 2 * m, text_h, -1);
+    HWND first;
+    if (yes_no) {
+        first = control(hwnd, "BUTTON", "Yes", WS_TABSTOP | BS_DEFPUSHBUTTON,
+                        w / 2 - bw - m / 2, buttons_y, bw, bh, IDYES);
+        control(hwnd, "BUTTON", "No", WS_TABSTOP | BS_PUSHBUTTON,
+                w / 2 + m / 2, buttons_y, bw, bh, IDNO);
+    } else {
+        first = control(hwnd, "BUTTON", "OK", WS_TABSTOP | BS_DEFPUSHBUTTON,
+                        (w - bw) / 2, buttons_y, bw, bh, IDOK);
+    }
+    SetWindowLong(hwnd, 0, (LONG)&mb);
+
+    if (owner) EnableWindow(owner, FALSE);
+    ShowWindow(hwnd, SW_SHOW);
+    SetFocus(first);
+
+    MSG msg;
+    bool quit = false;
+    while (!mb.done) {
+        if (!GetMessage(&msg, 0, 0, 0)) { quit = true; break; }
+        if (msg.message == WM_KEYDOWN && (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd))) {
+            if (msg.wParam == VK_RETURN) { mb.answer = yes_no ? IDYES : IDOK; break; }
+            if (msg.wParam == VK_ESCAPE) { mb.answer = yes_no ? IDNO : IDOK; break; }
+        }
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
+    }
+
+    if (owner) EnableWindow(owner, TRUE);
+    SetWindowLong(hwnd, 0, 0L);
+    DestroyWindow(hwnd);
+    if (owner) SetFocus(owner);
+    if (quit) PostQuitMessage((int)msg.wParam);
+    return mb.answer;
+}
+#endif

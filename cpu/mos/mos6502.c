@@ -28,24 +28,35 @@ static inline uint8_t rd(Mos6502 *c, uint16_t a) {
     else
         v = c->mem_read(a, c->mem_ud);
     c->data_bus = v;
-    poll(c);
+    if (c->cycle_polling) poll(c);
     return v;
 }
 static inline void wr(Mos6502 *c, uint16_t a, uint8_t v) {
+#ifdef GEMU_REALMODE
+    uint8_t *p;
+#endif
     c->cycle_count++;
     a &= c->addr_mask;
     if (c->direct[a >> 8] & MOS6502_DIRECT_WR)
         c->mem[a] = v;
+#ifdef GEMU_REALMODE
+    else if (c->fast_wr && (int32_t)(c->cycle_count - c->fast_until) < 0 &&
+             (p = c->fast_wr[a >> 8]) != NULL) {
+        p[a & 0xFFu] = v;
+        *c->fast_bus = v;
+        *c->fast_wr_touch = true;
+    }
+#endif
     else
         c->mem_write(a, v, c->mem_ud);
     c->data_bus = v;
-    poll(c);
+    if (c->cycle_polling) poll(c);
 }
 /* A cycle the CPU spends fixing up an address: a read of the
  * not-yet-corrected address on real hardware. */
 static inline void idle(Mos6502 *c, uint16_t a) {
     if (c->dummy_cycles) (void)rd(c, a);
-    else                 { c->cycle_count++; poll(c); }
+    else                 { c->cycle_count++; if (c->cycle_polling) poll(c); }
 }
 /* Zero-page 16-bit read (wraps within page - critical for JMP ind bug etc.) */
 static inline uint16_t rd16zp(Mos6502 *c, uint8_t a) {

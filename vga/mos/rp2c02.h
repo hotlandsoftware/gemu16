@@ -112,6 +112,10 @@ typedef struct Rp2c02 {
      * band of the frame shorter), before the next one is begun */
     void   (*band_done)(void *ud, int first, int n);
     void    *band_ud;
+    /* This frame won't be shown (its taker said so): the visible lines'
+     * whole tiles are fetched and drawn only where sprite 0 can hit; the
+     * rest of the line's pixels are left as they were */
+    bool     no_pixels;
 #endif
 
     /* Optional alternate palette (e.g. a 2C04's).

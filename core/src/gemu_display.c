@@ -145,11 +145,34 @@ void gemu_display_render_indexed_rows(GemuDisplay *d, const uint8_t *const *rows
 }
 
 #ifdef GEMU_REALMODE
+/* Real mode's frames come far later than 18 ms (a NES frame takes 60-70 in
+ * Windows 2), so draw_this_frame()'s rule would draw them all: instead, while
+ * the machine is behind (it hasn't waited since the last frame), up to
+ * BAND_MAX_SKIPS frames in a row go undrawn, and the game runs on faster. */
+#define BAND_MAX_SKIPS 2
+
+static bool band_draw_this_frame(GemuDisplay *d) {
+    unsigned sleeps = gemu_sleeps();
+    bool waited = sleeps != d->sleeps_seen;
+    d->sleeps_seen = sleeps;
+    if (frame_skip && !waited && d->band_skips < BAND_MAX_SKIPS) {
+        d->band_skips++;
+        return false;
+    }
+    d->band_skips = 0;
+    return true;
+}
+
+bool gemu_display_band_next(GemuDisplay *d) {
+    if (!d) return false;
+    d->band_skip = !band_draw_this_frame(d);
+    return !d->band_skip;
+}
+
 void gemu_display_render_band(GemuDisplay *d, const uint8_t *const *rows, const uint32_t *pal,
                               unsigned mask, int w, int h, int y0, int n) {
     if (!d || !rows || !pal || !d->do_take_band) return;
-    if (y0 == 0) d->band_draw = draw_this_frame(d);
-    if (!d->band_draw) return;
+    if (d->band_skip) return;
     d->do_take_band(d, rows, pal, mask, w, h, y0, n);
     d->do_draw(d);
 }

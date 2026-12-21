@@ -968,6 +968,8 @@ static void nes_band_done(void *ud, int first, int n) {
     if (g_display)
         gemu_display_render_band(g_display, g_band_rows, rp2c02_rgb(&s->ppu), 0x3Fu,
                                  RP2C02_WIDTH, RP2C02_HEIGHT, first, n);
+    if (first + n == RP2C02_HEIGHT)   /* the frame's last: is the next one shown? */
+        s->ppu.no_pixels = g_display && !gemu_display_band_next(g_display);
 }
 
 static void nes_band_start(NesState *s) {

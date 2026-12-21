@@ -327,3 +327,37 @@ void gemu_win16_dialog_units(int *cw, int *ch) {
     *ch = HIWORD(u);
 #endif
 }
+
+#ifdef GEMU_WIN2
+/* USER's function `name`, if this Windows has it (Windows 1.0x hasn't got
+ * all of Windows 2's): looked up once.  Windows 1.0x hangs looking a name
+ * up that USER hasn't got, so there it isn't asked at all. */
+static FARPROC user_proc(const char *name) {
+    if (LOBYTE(LOWORD(GetVersion())) < 2) return NULL;
+    HINSTANCE h = GetModuleHandle("USER");
+    return h ? GetProcAddress(h, name) : NULL;
+}
+
+typedef BOOL (WINAPI *SwpFn)(HWND, HWND, int, int, int, int, UINT);
+typedef BOOL (WINAPI *HwndFn)(HWND);
+
+void gemu_win16_set_window_size(HWND hwnd, int w, int h) {
+    static SwpFn swp;
+    static bool looked;
+    if (!looked) { swp = (SwpFn)user_proc("SETWINDOWPOS"); looked = true; }
+    if (swp) {
+        swp(hwnd, NULL, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        return;
+    }
+    RECT r;
+    GetWindowRect(hwnd, &r);
+    MoveWindow(hwnd, r.left, r.top, w, h, TRUE);
+}
+
+bool gemu_win16_is_zoomed(HWND hwnd) {
+    static HwndFn zoomed;
+    static bool looked;
+    if (!looked) { zoomed = (HwndFn)user_proc("ISZOOMED"); looked = true; }
+    return zoomed && zoomed(hwnd);
+}
+#endif

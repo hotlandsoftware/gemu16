@@ -403,6 +403,10 @@ GNES_WITH      := NES
 GNES_DEFAULT   := nes
 GNES_DESC      := GEMU: Nintendo Entertainment System
 GNES_SRCS      := cpu/mos/mos6502.c cpu/mos/mos6502_dev.c cpu/mos/mos6502_state.c $(NES_SRCS)
+# PROGRAM_FIXED: code segments kept fixed (loaded at start, never discarded),
+# the ones every emulated instruction runs through: worth it only while they
+# fit beside the data (GNES with them: 77 KB fixed, and SMB starts without EMS)
+GNES_FIXED     := mos6502_CODE rp2c02_CODE machine_nes_CODE
 
 # The code, moveable (core/include/gemu/codeseg.h): each object's functions
 # in OBJECT_CODE (class CODE), its -zc strings and constants in OBJECT_STR
@@ -426,7 +430,7 @@ build/$(1)/$(2)/setup.obj: src/$$($(2)_FAMILY)_setup.c src/programs.h $$(HDRS) M
 	INCLUDE='$$(subst ;,:,$$(WINC))' $$(OWBIN)/wcc $$($(3)) $$(REAL_SEG) -zc -zt=32 $$(call real_defines,$(2)) -fo=$$@ $$<
 bin/$(1)/$(2).EXE: build/$(1)/$(2)/main.obj build/$(1)/$(2)/setup.obj \
                    $$(patsubst %.c,build/$(1)/%.obj,$$(filter-out src/%,$$($(2)_SRCS))) $(4)
-	$$(call link_$(1),$$@,$(2),$$($(2)_DESC),$$(filter-out %/win2_crt.obj,$$(filter %.obj,$$^)))
+	$$(call link_$(1),$$@,$(2),$$($(2)_DESC),$$(filter-out %/win2_crt.obj %/win2_ahshift.obj,$$(filter %.obj,$$^)))
 endef
 
 # ── Windows 3.0 real mode (bin/wr) ───────────────────────────────────────────
@@ -480,6 +484,7 @@ define link_wr
 	  echo "option stack=16384, heapsize=4096"; echo "disable 1027"; \
 	  echo "segment class 'CODE' moveable discardable loadoncall"; \
 	  echo "segment _TEXT fixed preload"; \
+	  $(foreach s,$($(2)_FIXED),echo "segment $(s) fixed preload";) \
 	  printf 'file %s\n' $(4); \
 	  echo "library build/wr/gemu16.lib"; } > build/wr/$(2).lnk
 	$(OWBIN)/wlink @build/wr/$(2).lnk
@@ -535,13 +540,20 @@ define link_w2
 	  echo "option stack=16384, heapsize=4096"; echo "disable 1027"; \
 	  echo "segment class 'CODE' moveable discardable loadoncall"; \
 	  echo "segment _TEXT fixed preload"; \
-	  printf 'file %s\n' build/w2/core/src/win2_crt.obj $(4); \
+	  $(foreach s,$($(2)_FIXED),echo "segment $(s) fixed preload";) \
+	  printf 'file %s\n' build/w2/core/src/win2_crt.obj build/w2/core/src/win2_ahshift.obj $(4); \
 	  echo "library build/w2/gemu16.lib"; } > build/w2/$(2).lnk
 	$(OWBIN)/wlink @build/w2/$(2).lnk
 endef
-bin/w2/GEMU.EXE: build/w2/src/launcher.obj build/w2/core/src/win2_crt.obj build/w2/gemu16.lib
+# __AHSHIFT of the program's own (core/src/win2_ahshift.asm): Windows 1.0x's
+# KERNEL hasn't got it, and with it there the Windows 2 programs run on
+# Windows 1.0x too
+build/w2/core/src/win2_ahshift.obj: core/src/win2_ahshift.asm
+	@mkdir -p $(dir $@)
+	$(OWBIN)/wasm -q -fo=$@ $<
+bin/w2/GEMU.EXE: build/w2/src/launcher.obj build/w2/core/src/win2_crt.obj build/w2/core/src/win2_ahshift.obj build/w2/gemu16.lib
 	$(call link_w2,$@,GEMU,GEMU - Generic EMUlator,build/w2/src/launcher.obj)
-$(foreach p,$(REAL_PROGRAMS),$(eval $(call real_program,w2,$(p),W2_FLAGS,build/w2/core/src/win2_crt.obj build/w2/gemu16.lib)))
+$(foreach p,$(REAL_PROGRAMS),$(eval $(call real_program,w2,$(p),W2_FLAGS,build/w2/core/src/win2_crt.obj build/w2/core/src/win2_ahshift.obj build/w2/gemu16.lib)))
 
 # ── MS-DOS (bin/dos) ─────────────────────────────────────────────────────────
 # The same programs, the same sources but for the platform's (core/src/*_dos.c

@@ -21,12 +21,13 @@
 #include "gemu/drive.h"
 #include "gemu/screendump.h"
 #include "gemu/video_win16.h"
+#include "list_dialog_win16.h"
 #include <string.h>
 
 /* ── The warning ─────────────────────────────────────────────────────────── */
 
 void gemu_lite_warning(void) {
-    MessageBox(0, "GEMU is running in Real Mode. Most features will be unavailable.\n"
+    gemu_win16_message_box(0, "GEMU is running in Real Mode. Most features will be unavailable.\n"
                   "Use --disable-warnings to suppress this warning.",
                "GEMU Lite", MB_OK | MB_ICONEXCLAMATION | MB_TASKMODAL);
 }
@@ -35,7 +36,7 @@ static void not_here(const char *what) {
     char text[96];
     strcpy(text, what);
     strcat(text, " is not available in GEMU Lite.");
-    MessageBox(0, text, "GEMU Lite", MB_OK | MB_ICONINFORMATION | MB_TASKMODAL);
+    gemu_win16_message_box(0, text, "GEMU Lite", MB_OK | MB_ICONINFORMATION | MB_TASKMODAL);
 }
 
 /* ── The monitor window (monitor_win16.c) ────────────────────────────────── */

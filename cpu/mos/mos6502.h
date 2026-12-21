@@ -53,6 +53,14 @@ typedef struct Mos6502 {
     const uint8_t *const *fast_rd;
     uint8_t  *fast_bus;
     uint32_t  fast_until;
+#ifdef GEMU_REALMODE
+    /* (GEMU16 real mode) The same for writes, under the same fast_until,
+     * while fast_rd is set (fast_wr NULL: none): a write to a page whose
+     * fast_wr entry is set goes to the host byte there, is stored in
+     * *fast_bus, and sets *fast_wr_touch; mem_write isn't called. */
+    uint8_t *const *fast_wr;
+    bool     *fast_wr_touch;
+#endif
 
     bool irq;             /* level-sensitive: true = IRQ line asserted */
     bool nmi;             /* edge-triggered: set to true to request NMI */

@@ -29,3 +29,13 @@ void gemu_win16_speaker_close(void);
  * height, which dialogs are laid out in (GetDialogBaseUnits(), which
  * Windows 2 hasn't got, measures the font there). */
 void gemu_win16_dialog_units(int *cw, int *ch);
+
+#ifdef GEMU_WIN2
+#include <windows.h>
+/* (Windows 2 build) USER's functions that came with Windows 2, which the
+ * same program on Windows 1.0x does without: SetWindowPos (a window's size,
+ * where it is, here: MoveWindow there) and IsZoomed (false there: no
+ * zooming windows). */
+void gemu_win16_set_window_size(HWND hwnd, int w, int h);
+bool gemu_win16_is_zoomed(HWND hwnd);
+#endif

@@ -53,12 +53,20 @@ static UINT add_cmd(GemuMenubarWin16 *mb, const GemuMenuItem *it) {
     return CMD_FIRST + (UINT)mb->n_cmds++;
 }
 
+/* Windows 1.0x's menus have no mnemonics: an '&' is shown as it is. */
+#ifdef GEMU_WIN2
+#define MNEMONICS (LOBYTE(LOWORD(GetVersion())) >= 2)
+#else
+#define MNEMONICS true
+#endif
+
 /* "label<TAB>shortcut", with '&' doubled so Windows shows it rather than
  * taking it for a mnemonic. */
 static void item_text(const GemuMenuItem *it, char *out, size_t n) {
     size_t o = 0;
+    bool mnemonics = MNEMONICS;
     for (const char *p = it->label; *p && o + 2 < n; p++) {
-        if (*p == '&') out[o++] = '&';
+        if (*p == '&' && mnemonics) out[o++] = '&';
         out[o++] = *p;
     }
     out[o] = 0;
@@ -92,8 +100,15 @@ static void populate(GemuMenubarWin16 *mb, HMENU menu, const GemuMenu *m) {
 
 static void clear(HMENU menu) {
     /* DeleteMenu also destroys the submenus of the items it removes. */
+#ifdef GEMU_WIN2
+    /* (Windows 1.0x hasn't got GetMenuItemCount: the first item, until
+     * there's none to delete) */
+    for (int i = 0; i < 256 && DeleteMenu(menu, 0, MF_BYPOSITION); i++)
+        ;
+#else
     while (GetMenuItemCount(menu) > 0)
         DeleteMenu(menu, 0, MF_BYPOSITION);
+#endif
 }
 
 GemuMenubarWin16 *gemu_menubar_win16_new(HWND hwnd, GemuMenu *(*build)(void *ud), void *ud) {
@@ -112,8 +127,12 @@ GemuMenubarWin16 *gemu_menubar_win16_new(HWND hwnd, GemuMenu *(*build)(void *ud)
         HMENU popup = CreatePopupMenu();
         populate(mb, popup, it->submenu);
         /* an Alt+letter for the title, as Windows programs have */
-        text[0] = '&';
-        item_text(it, text + 1, sizeof(text) - 1);
+        if (MNEMONICS) {
+            text[0] = '&';
+            item_text(it, text + 1, sizeof(text) - 1);
+        } else {
+            item_text(it, text, sizeof(text));
+        }
         AppendMenu(mb->bar, MF_POPUP | MF_STRING, (UINT)popup, text);
         mb->tops[mb->n_tops] = popup;
         mb->top_index[mb->n_tops] = i;

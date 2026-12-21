@@ -1522,6 +1522,9 @@ typedef struct NesCore {
     uint8_t     *page[2][256];
     uint32_t     page_gen;
     const uint8_t *fast_rd[256];         /* page[0] for the CPU's own reads: NULL = slow */
+#ifdef GEMU_REALMODE
+    uint8_t     *fast_wr[256];           /* page[1], the same for its writes (work RAM) */
+#endif
     /* nes_idle_skip(): the last short loop's head and the CPU there */
     struct {
         uint16_t pc;                     /* 0: none */
@@ -1569,6 +1572,9 @@ static inline uint8_t *nes_page(NesState *s, uint16_t addr, bool write) {
     if (c->page_gen != gen) {
         memset(c->page, 0, sizeof c->page);
         memset(c->fast_rd, 0, sizeof c->fast_rd);
+#ifdef GEMU_REALMODE
+        memset(c->fast_wr, 0, sizeof c->fast_wr);
+#endif
         c->page_gen = gen;
     }
     uint8_t **slot = &c->page[write][addr >> 8];
@@ -1582,6 +1588,9 @@ static inline uint8_t *nes_page(NesState *s, uint16_t addr, bool write) {
         *slot = p && avail >= 256 ? p : NES_PAGE_SLOW;
 #endif
         if (!write && *slot != NES_PAGE_SLOW) c->fast_rd[addr >> 8] = p;
+#ifdef GEMU_REALMODE
+        if (write && *slot != NES_PAGE_SLOW) c->fast_wr[addr >> 8] = p;
+#endif
     }
     return *slot == NES_PAGE_SLOW ? NULL : *slot;
 }
@@ -1609,10 +1618,19 @@ static void nes_fast_refresh(NesState *s) {
     }
     if (until <= now) {
         s->cpu.fast_rd = NULL;
+#ifdef GEMU_REALMODE
+        s->cpu.fast_wr = NULL;
+#endif
         return;
     }
     if (until - now > 0x40000000uL) until = now + 0x40000000uL;
     s->cpu.fast_rd = c->fast_rd;
+#ifdef GEMU_REALMODE
+    /* (real mode: the writes too - nes_cpu_write()'s nes_fast_page() path,
+     * the idle-loop check told as nes_loop_touch() would) */
+    s->cpu.fast_wr = c->fast_wr;
+    s->cpu.fast_wr_touch = &c->loop_touched;
+#endif
     s->cpu.fast_bus = &s->cpu_bus;
     s->cpu.fast_until = (uint32_t)until;
 }
@@ -1882,7 +1900,19 @@ static uint32_t nes_exec_run(void *ud, uint32_t budget) {   /* (GEMU16: 32-bit b
     c->loop.pc = 0;
     nes_fast_refresh(s);
     uint32_t budget_now;
-    while (nes_cycles(s) - start < (budget_now = gemu_executor_budget(c->exec))) {
+#ifdef GEMU_REALMODE
+    /* (GEMU16 real mode: between instructions nes_cycles()'s low word is
+     * the 6502's own cycle_count - its 32 bits will do for the budget and
+     * the PPU's deadline, never more than a frame or so away) */
+    const uint32_t start32 = s->cpu.cycle_count;
+#define NES_RUN_CYCLES()   (s->cpu.cycle_count - start32)
+#define NES_PPU_DUE()      (s->ppu_deadline == 0 || \
+                            (int32_t)(s->cpu.cycle_count - (uint32_t)s->ppu_deadline) >= 0)
+#else
+#define NES_RUN_CYCLES()   (nes_cycles(s) - start)
+#define NES_PPU_DUE()      (nes_cycles(s) >= s->ppu_deadline)
+#endif
+    while (NES_RUN_CYCLES() < (budget_now = gemu_executor_budget(c->exec))) {
         if (exec_bp && gemu_monitor_check_exec(s->monitor, s->cpu.PC)) { c->stopped = true; break; }
         /* nes_step_insn(), the PPU as far as it must be (nes_sync_all()) */
         if (s->exec_hook) s->exec_hook(s->exec_hook_ud, s->cpu.PC);
@@ -1890,11 +1920,13 @@ static uint32_t nes_exec_run(void *ud, uint32_t budget) {   /* (GEMU16: 32-bit b
         nes_cpu_step(s);
         /* (an eager PPU's deadline is 0: nes_ppu_deadline_update(), and
          * whatever makes it eager zeroes the deadline) */
-        if (nes_cycles(s) >= s->ppu_deadline) {
+        if (NES_PPU_DUE()) {
             nes_sync_ppu_to_cpu(s, nes_cycles(s));
             nes_fast_refresh(s);
         }
+#ifndef GEMU_LITE   /* (GEMU Lite: the monitor pauses only between frames) */
         if (gemu_monitor_is_paused(s->monitor)) { c->stopped = true; break; }
+#endif
         if (s->ppu.dirty) break;
         if (idle) {
             uint16_t pc = s->cpu.PC;
@@ -1902,8 +1934,13 @@ static uint32_t nes_exec_run(void *ud, uint32_t budget) {   /* (GEMU16: 32-bit b
             else if (pc <= pc0 && pc0 - pc <= 16)  nes_loop_mark(s, pc);   /* a short loop's head */
         }
     }
+#undef NES_RUN_CYCLES
+#undef NES_PPU_DUE
     nes_sync_ppu_to_cpu(s, nes_cycles(s));   /* all caught up between runs */
     s->cpu.fast_rd = NULL;                   /* until the next run looks again */
+#ifdef GEMU_REALMODE
+    s->cpu.fast_wr = NULL;
+#endif
     if (c->stopped || s->ppu.dirty)
         gemu_machine_stop(c->machine);
     return (uint32_t)(nes_cycles(s) - start);
@@ -2345,7 +2382,14 @@ NesState *nes_core_create(const MosConfig *cfg) {
     s->cpu.mem_ud          = s;
     mos_cpu_apply(&s->cpu, cfg->cpu);
     s->cpu.dummy_cycles = true;   /* page-crossing and branch dummy reads hit registers */
+#ifdef GEMU_REALMODE
+    /* (GEMU16 real mode: interrupts taken between instructions, as they
+     * come - up to an instruction late, which games don't see; sampling
+     * them every cycle cost a tenth of the CPU's time) */
+    s->cpu.cycle_polling = false;
+#else
     s->cpu.cycle_polling = true;  /* interrupts polled on each instruction's penultimate cycle */
+#endif
 
     s->apu.sweep_enabled = true;
     s->apu.dmc_enabled = true;

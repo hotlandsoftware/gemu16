@@ -316,14 +316,14 @@ static void w16_ui_menus_changed(GemuDisplay *d) {
 
 static void w16_ui_about(GemuDisplay *d) {
     W16Backend *b = d->backend;
-    MessageBox(gemu_video_win16_window(b->video), gemu_display_about_text(), "About GEMU",
+    gemu_win16_message_box(gemu_video_win16_window(b->video), gemu_display_about_text(), "About GEMU",
                MB_OK | MB_ICONINFORMATION);
 }
 
 static void w16_ui_message(GemuDisplay *d, const char *text) {
     W16Backend *b = d->backend;
     release_all_keys(b);
-    MessageBox(gemu_video_win16_window(b->video), text, "GEMU", MB_OK | MB_ICONEXCLAMATION);
+    gemu_win16_message_box(gemu_video_win16_window(b->video), text, "GEMU", MB_OK | MB_ICONEXCLAMATION);
 }
 
 static bool w16_ui_choose_file(GemuDisplay *d, const char *title, char *path, size_t len) {
@@ -381,7 +381,7 @@ static void w16_ui_input_config(GemuDisplay *d, int page) {
 static void w16_do_reset_input_bindings(GemuDisplay *d) {
     W16Backend *b = d->backend;
     if (!gemu_input_reset(&b->inputs))
-        MessageBox(gemu_video_win16_window(b->video), "GEMU.INI could not be written.", "GEMU",
+        gemu_win16_message_box(gemu_video_win16_window(b->video), "GEMU.INI could not be written.", "GEMU",
                    MB_OK | MB_ICONEXCLAMATION);
     build_bindings(b);
     release_all_keys(b);

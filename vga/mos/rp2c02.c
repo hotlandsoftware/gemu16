@@ -916,6 +916,13 @@ static void visible_span(Rp2c02 *ppu, uint32_t m) {
     uint8_t pal16[16];
     for (int i = 0; i < 16; i++) pal16[i] = pal[(i & 3) ? i : 0];
     const unsigned wsh = fx - 7u;                         /* window: bits fx .. fx-7 */
+#ifdef GEMU_REALMODE
+    /* (an unseen frame: whole tiles skipped unless sprite 0 is on the line) */
+    bool skip_tiles = ppu->no_pixels;
+    if (skip_tiles && show_spr)
+        for (int i = 0; i < n_spr; i++)
+            if (ppu->spr_is_zero[i]) skip_tiles = false;
+#endif
 
     dot = dot0;
     while (dot < end) {
@@ -928,6 +935,21 @@ static void visible_span(Rp2c02 *ppu, uint32_t m) {
              * the run either, so direct_rd()'s check is made once. */
             const uint8_t *const *pg = ppu->rd_page;
             uint16_t v = ppu->v;
+#ifdef GEMU_REALMODE
+            if (skip_tiles) {
+                /* An unseen frame, and no sprite 0 here to hit: the tiles'
+                 * fetches only move v on (incr_coarse_x()); the shifters'
+                 * contents are gone by the next line's two prefetched tiles */
+                do {
+                    if ((v & 0x001Fu) == 31) v = (uint16_t)((v & ~0x001Fu) ^ 0x0400u);
+                    else v++;
+                    dot += 8;
+                } while (dot + 8 <= end);
+                ppu->v = v;
+                if (dot >= end) break;
+                continue;
+            }
+#endif
             uint8_t nt = ppu->nt_latch, at = ppu->at_latch;
             uint8_t at_lo = ppu->at_latch_lo, at_hi = ppu->at_latch_hi;
             uint8_t pt_lo = ppu->pt_lo_latch, pt_hi = ppu->pt_hi_latch;

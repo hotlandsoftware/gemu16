@@ -1,6 +1,7 @@
 /* Printed text for a Windows program: see gemu/console.h. */
 #include "gemu/console.h"
 #include "gemu/video_win16.h"
+#include "list_dialog_win16.h"
 #include <i86.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -144,12 +145,12 @@ static void show_output(void) {
 }
 
 bool gemu_ask_yes_no(const char *title, const char *text) {
-    return MessageBox(NULL, text, title, MB_YESNO | MB_ICONINFORMATION | MB_TASKMODAL) == IDYES;
+    return gemu_win16_message_box(NULL, text, title, MB_YESNO | MB_ICONINFORMATION | MB_TASKMODAL) == IDYES;
 }
 
 void gemu_console_show(void) {
     if (err_len && err_len <= ERR_BOX_MAX && err_lines <= ERR_BOX_LINES) {
-        MessageBox(NULL, err_text, "GEMU", MB_OK | MB_ICONEXCLAMATION | MB_TASKMODAL);
+        gemu_win16_message_box(NULL, err_text, "GEMU", MB_OK | MB_ICONEXCLAMATION | MB_TASKMODAL);
     } else if (err_len) {         /* (a terminal's worth: the errors, then what was printed) */
         char *both = err_text;
         unsigned len = err_len;

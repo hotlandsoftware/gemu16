@@ -20,6 +20,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef GEMU_WIN2
+#include "win16_dll.h"
+#define IS_ZOOMED(h) gemu_win16_is_zoomed(h)   /* (Windows 1.0x hasn't got IsZoomed) */
+#else
+#define IS_ZOOMED(h) IsZoomed(h)
+#endif
 
 #define VIDEO_CLASS "GemuVideoWindow"
 #define STRIP_ROWS  32
@@ -293,6 +299,20 @@ static bool dev_ready(GemuVideoWin16 *v, HDC dc, int w, int rows) {
     return true;
 }
 
+/* spread01[j][p]: pixel j (0-7) of a byte's eight with plane bits p - its
+ * plane 0 bit in the low byte, plane 1's in the high; spread23 planes 2
+ * and 3 the same: a byte of eight pixels, each plane's, is then the ORs */
+static uint16_t spread01[8][16], spread23[8][16];
+static void spread_init(void) {
+    if (spread01[0][1]) return;
+    for (unsigned j = 0; j < 8; j++)
+        for (unsigned p = 0; p < 16; p++) {
+            unsigned b = 0x80u >> j;
+            spread01[j][p] = (uint16_t)((p & 1u ? b : 0) | (p & 2u ? b << 8 : 0));
+            spread23[j][p] = (uint16_t)((p & 4u ? b : 0) | (p & 8u ? b << 8 : 0));
+        }
+}
+
 /* The strip (cols x rows, bottom row first) into dev's bits; drawn */
 static void dev_blit(GemuVideoWin16 *v, HDC dc, int x, int y, int cols, int rows,
                      unsigned stride) {
@@ -319,7 +339,29 @@ static void dev_blit(GemuVideoWin16 *v, HDC dc, int x, int y, int cols, int rows
         o1 = np > 1 ? o0 + step : o0;
         o2 = np > 2 ? o1 + step : o0;
         o3 = np > 3 ? o2 + step : o0;
-        for (int i = 0; i < cols; i += 8) {
+        int i = 0;
+        if (v->mask < 64) {
+            /* whole bytes: the row's two dither patterns in locals (no far
+             * pointer to load), each pixel's plane bits by the tables */
+            uint8_t ev[64], od[64];
+            for (unsigned c = 0; c <= v->mask; c++) { ev[c] = pe[c]; od[c] = po[c]; }
+            spread_init();
+            for (; i + 8 <= cols; i += 8) {
+                const uint8_t *s = in + i;
+                unsigned p0 = ev[s[0] & 63u], p1 = od[s[1] & 63u], p2 = ev[s[2] & 63u], p3 = od[s[3] & 63u];
+                unsigned p4 = ev[s[4] & 63u], p5 = od[s[5] & 63u], p6 = ev[s[6] & 63u], p7 = od[s[7] & 63u];
+                unsigned w01 = spread01[0][p0] | spread01[1][p1] | spread01[2][p2] | spread01[3][p3] |
+                               spread01[4][p4] | spread01[5][p5] | spread01[6][p6] | spread01[7][p7];
+                unsigned w23 = spread23[0][p0] | spread23[1][p1] | spread23[2][p2] | spread23[3][p3] |
+                               spread23[4][p4] | spread23[5][p5] | spread23[6][p6] | spread23[7][p7];
+                /* (planes past dev_planes write plane 0's byte again, before it) */
+                o3[i >> 3] = (uint8_t)(w23 >> 8);
+                o2[i >> 3] = (uint8_t)w23;
+                o1[i >> 3] = (uint8_t)(w01 >> 8);
+                o0[i >> 3] = (uint8_t)w01;
+            }
+        }
+        for (; i < cols; i += 8) {
             unsigned b0 = 0, b1 = 0, b2 = 0, b3 = 0;
             int m = cols - i < 8 ? cols - i : 8;
             for (int j = 0; j < m; j++) {
@@ -780,11 +822,17 @@ static void set_client_size(GemuVideoWin16 *v, int cw, int ch) {
     SetRect(&r, 0, 0, cw, ch);
     AdjustWindowRect(&r, GetWindowLong(v->hwnd, GWL_STYLE), GetMenu(v->hwnd) != NULL);
     int ww = r.right - r.left, wh = r.bottom - r.top;
-    SetWindowPos(v->hwnd, NULL, 0, 0, ww, wh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+#ifdef GEMU_WIN2   /* (and Windows 1.0x: win16_dll.h) */
+#define SIZE_WINDOW(w, h) gemu_win16_set_window_size(v->hwnd, w, h)
+#else
+#define SIZE_WINDOW(w, h) SetWindowPos(v->hwnd, NULL, 0, 0, w, h, \
+                                       SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+#endif
+    SIZE_WINDOW(ww, wh);
     GetClientRect(v->hwnd, &c);
     if (c.right != cw || c.bottom != ch)
-        SetWindowPos(v->hwnd, NULL, 0, 0, ww + cw - c.right, wh + ch - c.bottom,
-                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SIZE_WINDOW(ww + cw - c.right, wh + ch - c.bottom);
+#undef SIZE_WINDOW
 }
 
 GemuVideoWin16 *gemu_video_win16_create(const GemuVideoWin16Spec *spec) {
@@ -884,7 +932,7 @@ void gemu_video_win16_set_title(GemuVideoWin16 *v, const char *title) {
 }
 
 void gemu_video_win16_menu_changed(GemuVideoWin16 *v) {
-    if (!IsIconic(v->hwnd) && !IsZoomed(v->hwnd))
+    if (!IsIconic(v->hwnd) && !IS_ZOOMED(v->hwnd))
         set_client_size(v, v->want_w, v->want_h);
 }
 
@@ -904,6 +952,6 @@ void gemu_video_win16_set_geometry(GemuVideoWin16 *v, int w, int h, int aspect_w
     cw = (long)w * scale;
     ch = aspect_w > 0 && aspect_h > 0 ? cw * aspect_h / aspect_w : (long)h * scale;
     InvalidateRect(v->hwnd, NULL, TRUE);
-    if (IsIconic(v->hwnd) || IsZoomed(v->hwnd)) return;
+    if (IsIconic(v->hwnd) || IS_ZOOMED(v->hwnd)) return;
     set_client_size(v, (int)cw, (int)ch);
 }
